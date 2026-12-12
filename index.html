@@ -233,7 +233,8 @@ const app = {
   },
   showScreen(id){
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    document.getElementById(id).classList.add('active');
+    const el = document.getElementById(id);
+    if (el) el.classList.add('active');
   },
   goMode(){ this.showScreen('screen-mode'); },
   setup(mode){
@@ -284,6 +285,13 @@ const app = {
     this.cardIndex = 0;
     this.showScreen('screen-raffle');
     this.runRaffle();
+  },
+  shuffle(array){
+    for (let i = array.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [array[i], array[j]] = [array[j], array[i]];
+    }
+    return array;
   },
   runRaffle(){
     const names = this.participants.map(p => p.name);
@@ -430,4 +438,15 @@ const app = {
     this.showScreen('screen-final');
   },
   newGame(){
-    this.participants.forEach(p =>
+    this.participants.forEach(p => p.score = 0);
+    this.currentRound = 1;
+    this.currentParticipantIndex = 0;
+    this.showScreen('screen-welcome');
+  }
+};
+
+app.init();
+</script>
+
+</body>
+</html>

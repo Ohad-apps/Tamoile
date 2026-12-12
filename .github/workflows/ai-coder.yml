@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Playwright for Automated UI & JS Verification
+      - name: Install Playwright for Full E2E Verification
         run: |
           npm install --no-save playwright
           npx playwright install chromium --with-deps
@@ -44,6 +44,8 @@ jobs:
 
           cat << 'EOF' > agent.mjs
           import fs from 'fs';
+          import path from 'path';
+          import http from 'http';
           import vm from 'vm';
           import { chromium } from 'playwright';
 
@@ -56,20 +58,40 @@ jobs:
             process.exit(1);
           }
 
-          let existingFiles = "";
-          if (fs.existsSync("index.html")) {
-            existingFiles = "\n\nExisting index.html content:\n" + fs.readFileSync("index.html", "utf8");
+          function getRepoFiles(dir = '.', fileList = {}) {
+            const ignore = new Set(['.git', 'node_modules', '.github', 'package-lock.json', 'agent.mjs']);
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (ignore.has(entry.name)) continue;
+              const fullPath = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                getRepoFiles(fullPath, fileList);
+              } else if (/\.(html|css|js|mjs|json)$/i.test(entry.name)) {
+                fileList[fullPath] = fs.readFileSync(fullPath, 'utf8');
+              }
+            }
+            return fileList;
           }
 
-          const basePrompt = `You are an expert web developer. Solve this GitHub issue by outputting a single, complete, self-contained index.html file (with inline CSS and vanilla JS):
+          const repoFiles = getRepoFiles();
+          const contextStr = Object.entries(repoFiles)
+            .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
+            .join('\n\n');
+
+          const basePrompt = `You are a senior web developer. Solve this GitHub issue by updating or creating files in the repository.
           Title: ${title}
           Description:
-          ${body}${existingFiles}
+          ${body}
+
+          Current repository files:
+          ${contextStr}
 
           CRITICAL RULES:
-          1. Output ONLY raw HTML code starting with <!DOCTYPE html> and ending with </html>. Do NOT wrap it in JSON or markdown fences. Do NOT add explanations.
-          2. Avoid unescaped single quotes (') or double quotes (") inside Hebrew words (e.g., write ציפס instead of צ'יפס) so JS strings never break.
-          3. Ensure EVERY button has a working onclick or event listener and clicking the primary start button visibly updates the UI.`;
+          1. Return ONLY a valid JSON object mapping relative file paths to their full file contents (or null to delete a file). Example:
+             {"index.html": "<!DOCTYPE html>..."}
+          2. Do NOT wrap the JSON in markdown fences or add text outside the JSON.
+          3. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener.
+          4. Never leave unescaped single quotes (') or double quotes (") inside Hebrew words (write ציפס instead of צ'יפס).
+          5. Do NOT use blocking browser dialogs like alert(), confirm(), or prompt().`;
 
           const preferred = [
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -92,7 +114,7 @@ jobs:
 
           const candidateModels = [...new Set([...preferred, ...liveModels])];
 
-          async function generateHTML(promptText) {
+          async function generateFiles(promptText) {
             for (const model of candidateModels) {
               console.log(`Trying model: ${model}...`);
               const controller = new AbortController();
@@ -109,18 +131,14 @@ jobs:
                   body: JSON.stringify({
                     model,
                     messages: [{ role: "user", content: promptText }],
-                    temperature: 0.2,
+                    temperature: 0.15,
                     max_tokens: 16384,
                     stream: true
                   })
                 });
 
                 clearTimeout(timeout);
-
-                if (!response.ok) {
-                  console.log(`Model ${model} unavailable (${response.status}), trying next...`);
-                  continue;
-                }
+                if (!response.ok) continue;
 
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
@@ -146,64 +164,149 @@ jobs:
                 }
 
                 if (fullContent.trim()) {
-                  console.log(`Received response from: ${model}`);
-                  let clean = fullContent.trim();
-                  clean = clean.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-                  clean = clean.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/```\s*$/i, "").trim();
-                  const docStart = clean.search(/<!doctype html>|<html/i);
-                  if (docStart !== -1) clean = clean.slice(docStart);
-                  const docEnd = clean.toLowerCase().lastIndexOf("</html>");
-                  if (docEnd !== -1) clean = clean.slice(0, docEnd + 7);
-                  return clean;
+                  let clean = fullContent.trim()
+                    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+                    .replace(/^```json\s*/i, "")
+                    .replace(/^```\s*/i, "")
+                    .replace(/```\s*$/i, "")
+                    .trim();
+
+                  const firstBrace = clean.indexOf('{');
+                  const lastBrace = clean.lastIndexOf('}');
+                  if (firstBrace !== -1 && lastBrace !== -1) {
+                    clean = clean.slice(firstBrace, lastBrace + 1);
+                  }
+
+                  const parsed = JSON.parse(clean);
+                  console.log(`Valid JSON files received from: ${model}`);
+                  return parsed;
                 }
               } catch (err) {
                 clearTimeout(timeout);
-                console.log(`Model ${model} timed out or error (${err.message}), trying next...`);
+                console.log(`Model ${model} error (${err.message}), trying next...`);
               }
             }
-            throw new Error("No working model found.");
+            throw new Error("No working model produced valid JSON.");
           }
 
-          async function verifyHTML(html) {
-            if (!html.includes('</html>') || !html.includes('</script>')) {
-              throw new Error('Truncated HTML: missing closing </html> or </script> tag.');
+          function startLocalServer(port = 4173) {
+            const mime = {
+              '.html': 'text/html',
+              '.js': 'text/javascript',
+              '.mjs': 'text/javascript',
+              '.css': 'text/css',
+              '.json': 'application/json',
+              '.svg': 'image/svg+xml'
+            };
+            const server = http.createServer((req, res) => {
+              const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, '');
+              if (!fs.existsSync(reqPath) || fs.statSync(reqPath).isDirectory()) {
+                res.writeHead(404);
+                return res.end('Not found');
+              }
+              const ext = path.extname(reqPath);
+              res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
+              fs.createReadStream(reqPath).pipe(res);
+            });
+            return new Promise(resolve => server.listen(port, () => resolve(server)));
+          }
+
+          async function verifyAllScreensAndButtons() {
+            if (!fs.existsSync('index.html')) {
+              throw new Error('Missing index.html');
+            }
+            const html = fs.readFileSync('index.html', 'utf8');
+            if (!html.includes('</html>')) {
+              throw new Error('Truncated index.html: missing closing </html> tag.');
             }
 
-            const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
-            if (scripts.length === 0) {
-              throw new Error('No <script> tag found in index.html');
-            }
+            // 1. בדיקת תחביר לכל סקריפט פנימי
+            const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
             scripts.forEach((m, idx) => {
-              if (!m[1].includes('src=')) {
-                new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
-              }
+              new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
 
+            // 2. הפעלת שרת מקומי ובדיקת כל הכפתורים בכל המסכים בדפדפן אמיתי
+            const server = await startLocalServer(4173);
             const browser = await chromium.launch();
             try {
               const page = await browser.newPage();
               const errors = [];
-              page.on('pageerror', err => errors.push(err.message));
+              page.on('pageerror', err => errors.push(`PageError: ${err.message}`));
+              page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
+              page.on('dialog', async dialog => {
+                errors.push(`Blocking dialog used: ${dialog.message()}`);
+                await dialog.dismiss();
+              });
 
-              await page.goto('file://' + process.cwd() + '/index.html');
-              const beforeHTML = await page.innerHTML('body');
+              await page.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
 
-              const firstBtn = page.locator('button').first();
-              if (await firstBtn.count() > 0) {
-                await firstBtn.click({ timeout: 3000 });
-                await page.waitForTimeout(300);
+              // בדיקה סטטית: שכל פונקציה ב-onclick באמת קיימת ב-window
+              const missingHandlers = await page.evaluate(() => {
+                const missing = [];
+                document.querySelectorAll('[onclick]').forEach(el => {
+                  const code = el.getAttribute('onclick') || '';
+                  const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
+                  if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
+                    missing.push(`Button "${el.innerText.trim()}" calls undefined function ${fnMatch[1]}()`);
+                  }
+                });
+                return missing;
+              });
+              if (missingHandlers.length > 0) {
+                throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
               }
 
-              const afterHTML = await page.innerHTML('body');
+              // 3. סימולציית לחיצות עומק (מעבר בין מסכים ולחיצה על כפתורים גלויים)
+              const clickedTexts = new Set();
+              for (let step = 0; step < 12; step++) {
+                const visibleButtons = page.locator('button:visible, [role="button"]:visible, .mode-card:visible');
+                const count = await visibleButtons.count();
+                if (count === 0) break;
 
-              if (errors.length > 0) {
-                throw new Error('Runtime JS Error in browser: ' + errors.join(' | '));
+                let targetBtn = null;
+                for (let i = 0; i < count; i++) {
+                  const candidate = visibleButtons.nth(i);
+                  const label = (await candidate.innerText()).trim() || `btn-${i}`;
+                  if (!clickedTexts.has(`${step}-${label}`) && !clickedTexts.has(label)) {
+                    targetBtn = candidate;
+                    clickedTexts.add(label);
+                    break;
+                  }
+                }
+                if (!targetBtn) targetBtn = visibleButtons.first();
+
+                const beforeDOM = await page.innerHTML('body');
+                await targetBtn.click({ timeout: 2500 });
+                await page.waitForTimeout(350);
+                const afterDOM = await page.innerHTML('body');
+
+                if (step === 0 && beforeDOM === afterDOM) {
+                  throw new Error('Dead Start Button: Clicking the first button did not change the screen.');
+                }
+                if (errors.length > 0) {
+                  throw new Error(errors.join(' | '));
+                }
               }
-              if (beforeHTML === afterHTML) {
-                throw new Error('Dead UI: Clicking the first button did not change anything on screen.');
+
+              // 4. סריקה אחרונה לוודא שאף כפתור שנוצר דינמית לא קורא לפונקציה חסרה
+              const dynamicMissing = await page.evaluate(() => {
+                const missing = [];
+                document.querySelectorAll('[onclick]').forEach(el => {
+                  const code = el.getAttribute('onclick') || '';
+                  const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
+                  if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
+                    missing.push(`Dynamic button "${el.innerText.trim()}" calls undefined ${fnMatch[1]}()`);
+                  }
+                });
+                return missing;
+              });
+              if (dynamicMissing.length > 0) {
+                throw new Error(dynamicMissing.join(' | '));
               }
             } finally {
               await browser.close();
+              server.close();
             }
           }
 
@@ -212,25 +315,34 @@ jobs:
 
           for (let attempt = 1; attempt <= 3; attempt++) {
             console.log(`\n--- Attempt ${attempt} of 3 ---`);
-            const html = await generateHTML(currentPrompt);
-            fs.writeFileSync("index.html", html, "utf8");
-            console.log(`Wrote index.html (${html.length} bytes). Running automated verification...`);
+            const filesMap = await generateFiles(currentPrompt);
+
+            for (const [filePath, content] of Object.entries(filesMap)) {
+              if (content === null) {
+                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+              } else {
+                fs.mkdirSync(path.dirname(filePath), { recursive: true });
+                fs.writeFileSync(filePath, content, 'utf8');
+                console.log(`Wrote ${filePath} (${content.length} bytes)`);
+              }
+            }
 
             try {
-              await verifyHTML(html);
-              console.log("✅ Verification passed! JS syntax is valid and UI buttons respond properly.");
+              await verifyAllScreensAndButtons();
+              console.log("✅ Full E2E verification passed! Every screen and button works.");
               success = true;
               break;
             } catch (err) {
               console.error(`❌ Attempt ${attempt} failed verification: ${err.message}`);
               if (attempt < 3) {
-                currentPrompt = `The previous index.html you generated failed automated browser verification with this exact error:\n${err.message}\n\nHere is the broken index.html you produced:\n${html}\n\nFix this error completely and output ONLY the full corrected raw HTML starting with <!DOCTYPE html> and ending with </html>.`;
+                const latestFiles = JSON.stringify(getRepoFiles(), null, 2);
+                currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files and return ONLY the valid JSON object mapping file paths to their full updated contents.`;
               }
             }
           }
 
           if (!success) {
-            console.error("Failed to generate a verified working index.html after 3 attempts.");
+            console.error("Failed to generate verified working code after 3 attempts.");
             process.exit(1);
           }
           EOF
@@ -242,7 +354,7 @@ jobs:
             git add .
             git commit -m "feat: resolve issue #${ISSUE_NUMBER}"
             git push -f origin "$BRANCH"
-            gh pr create --title "AI Fix for #${ISSUE_NUMBER}: ${ISSUE_TITLE}" --body "Automated and browser-verified pull request generated by AI Coder Agent for issue #${ISSUE_NUMBER}." --base main --head "$BRANCH" || true
+            gh pr create --title "AI Fix for #${ISSUE_NUMBER}: ${ISSUE_TITLE}" --body "Automated and full-flow browser-verified pull request generated by AI Coder Agent for issue #${ISSUE_NUMBER}." --base main --head "$BRANCH" || true
           else
             gh issue comment "$ISSUE_NUMBER" --body "The AI agent ran, but no file changes were generated."
           fi

@@ -4,448 +4,234 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>טאבו - משחק מסיבות</title>
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;700;900&family=Vazirmatn:wght@400;700;900&display=swap" rel="stylesheet">
-<script src="https://cdn.tailwindcss.com"></script>
 <style>
-  body { font-family: 'Vazirmatn', 'Rubik', sans-serif; direction: rtl; background: #0f172a; color: #fff; overflow-x: hidden; }
-  .screen { display: none; min-height: 100vh; padding: 1rem; }
-  .screen.active { display: block; }
-  .card { background: linear-gradient(135deg, #1e293b, #334155); border-radius: 1.5rem; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); }
-  .btn { width: 100%; padding: 1rem; border-radius: 1rem; font-weight: 700; font-size: 1.1rem; cursor: pointer; border: none; transition: transform .1s; }
-  .btn:active { transform: scale(0.97); }
-  .btn-primary { background: #22c55e; color: #fff; }
-  .btn-danger { background: #ef4444; color: #fff; }
-  .btn-secondary { background: #3b82f6; color: #fff; }
-  .btn-outline { background: transparent; border: 2px solid #fff; color: #fff; }
-  .taboo-card { background: #fff; color: #111; border-radius: 1rem; padding: 2rem; min-height: 300px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 1.5rem; font-weight: 700; }
-  .forbidden { margin-top: 0.5rem; font-size: 1rem; color: #dc2626; font-weight: 600; }
-  .timer-ring { width: 120px; height: 120px; }
-  .timer-ring circle { transition: stroke-dashoffset 0.1s linear; }
-  .participant { padding: 0.75rem 1rem; border-radius: 0.75rem; margin-bottom: 0.5rem; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); cursor: pointer; text-align: center; }
-  .participant.active { background: #22c55e; color: #fff; animation: pulse 1s infinite; }
-  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.7} }
-  input { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 0.5rem; border-radius: 0.5rem; width: 100%; text-align: right; }
-  select { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 0.5rem; border-radius: 0.5rem; width: 100%; }
-  .leaderboard-item { display: flex; justify-content: space-between; padding: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.1); }
-  .fade-in { animation: fadeIn 0.4s ease; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-  .slot-item { height: 60px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: 700; border-radius: 0.5rem; }
-  .confetti-piece { position: fixed; width: 10px; height: 10px; border-radius: 2px; animation: fall linear forwards; pointer-events: none; z-index: 9999; }
-  @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
-  .hidden { display: none !important; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; }
+body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; direction: rtl; background: #0f172a; color: #fff; overflow-x: hidden; }
+.screen { display: none; min-height: 100vh; padding: 1rem; }
+.screen.active { display: block; }
+.card { background: #1e293b; border-radius: 1.5rem; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); }
+.btn { width: 100%; padding: 1rem; border-radius: 1rem; font-weight: 700; font-size: 1.1rem; cursor: pointer; border: none; transition: transform .1s; text-align: center; display: inline-block; }
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: #22c55e; color: #fff; }
+.btn-danger { background: #ef4444; color: #fff; }
+.btn-secondary { background: #3b82f6; color: #fff; }
+.btn-outline { background: transparent; border: 2px solid #fff; color: #fff; }
+.taboo-card { background: #f8fafc; color: #111; border-radius: 1rem; padding: 2rem; min-height: 300px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 1.5rem; font-weight: 700; }
+.forbidden { margin-top: 0.5rem; font-size: 1rem; color: #dc2626; font-weight: 600; }
+.timer-ring { width: 120px; height: 120px; }
+.timer-ring circle { transition: stroke-dashoffset 0.1s linear; }
+.participant { padding: 0.75rem 1rem; border-radius: 0.75rem; margin-bottom: 0.5rem; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); text-align: center; }
+.participant.active { background: #22c55e; color: #fff; animation: pulse 1s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.7} }
+input { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 0.5rem; border-radius: 0.5rem; width: 100%; text-align: right; }
+.leaderboard-item { display: flex; justify-content: space-between; padding: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.fade-in { animation: fadeIn 0.4s ease; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+h1, h2, h3 { margin-top: 0; }
+.label { font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.25rem; display: block; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.hidden { display: none !important; }
 </style>
 </head>
-<body class="antialiased">
+<body>
 
-<div id="screen-welcome" class="screen active">
-  <div class="card max-w-md mx-auto text-center">
-    <h1 class="text-5xl font-black mb-2 tracking-tighter">טאבו</h1>
-    <p class="text-gray-300 mb-8">משחק המסיבות המושלם בעברית</p>
-    <button class="btn btn-primary" onclick="app.goMode()">התחל משחק</button>
+<div class="screen active fade-in" id="screen-welcome">
+  <div class="card" style="max-width: 420px; margin: 0 auto;">
+    <h1 style="text-align:center; font-size: 2rem; margin-bottom: 0.5rem;">טאבו</h1>
+    <p style="text-align:center; color:#cbd5e1; margin-bottom: 1.5rem;">משחק המסיבות הקלאסי בעברית</p>
+    <button class="btn btn-primary" onclick="showScreen('screen-setup')">התחל משחק</button>
   </div>
 </div>
 
-<div id="screen-mode" class="screen">
-  <div class="max-w-md mx-auto">
-    <h2 class="text-2xl font-bold mb-6 text-center">בחירת מצב משחק</h2>
-    <div class="space-y-3">
-      <button class="btn btn-secondary py-3" onclick="app.setup('teams')">תחרות בקבוצות</button>
-      <button class="btn btn-secondary py-3" onclick="app.setup('players')">תחרות בשחקנים</button>
-    </div>
-  </div>
-</div>
-
-<div id="screen-setup" class="screen">
-  <div class="max-w-md mx-auto">
-    <h2 class="text-2xl font-bold mb-4 text-center">הגדרת משתתפים וסבבים</h2>
-    <div id="setup-list" class="space-y-2 mb-6"></div>
-    <button class="btn btn-outline mb-6" onclick="app.addParticipant()">+ הוסף משתתף</button>
-    <div class="space-y-4">
-      <div class="flex items-center justify-between">
-        <span class="text-gray-300">מספר סבבים</span>
-        <div class="flex gap-2">
-          <button class="btn btn-outline w-12" onclick="app.changeRounds(-1)">−</button>
-          <span id="setup-rounds" class="w-8 text-center font-bold">3</span>
-          <button class="btn btn-outline w-12" onclick="app.changeRounds(1)">+</button>
-        </div>
+<div class="screen fade-in" id="screen-setup">
+  <div class="card" style="max-width: 420px; margin: 0 auto;">
+    <h2 style="text-align:center; margin-bottom: 1rem;">הגדרת משחק</h2>
+    <div class="grid-2">
+      <div>
+        <span class="label">שם קבוצה א'</span>
+        <input type="text" id="teamA" value="קבוצה א'">
       </div>
-      <div class="flex items-center justify-between">
-        <span class="text-gray-300">זמן לתור (שניות)</span>
-        <div class="flex gap-2">
-          <button class="btn btn-outline w-12" onclick="app.changeTime(-15)">−</button>
-          <span id="setup-time" class="w-8 text-center font-bold">60</span>
-          <button class="btn btn-outline w-12" onclick="app.changeTime(15)">+</button>
-        </div>
+      <div>
+        <span class="label">שם קבוצה ב'</span>
+        <input type="text" id="teamB" value="קבוצה ב'">
       </div>
     </div>
-    <button class="btn btn-primary mt-8" onclick="app.startGame()">התחל</button>
-  </div>
-</div>
-
-<div id="screen-raffle" class="screen flex flex-col items-center justify-center">
-  <h2 class="text-2xl font-bold mb-6 text-center">הגרלת מתחיל</h2>
-  <div id="raffle-list" class="w-full max-w-xs space-y-1 mb-6"></div>
-  <div id="raffle-result" class="hidden text-2xl font-black text-green-400 mb-6">המתחילים הם: <span id="raffle-winner"></span>!</div>
-  <button id="raffle-continue" class="btn btn-primary hidden" onclick="app.showReady()">המשך</button>
-</div>
-
-<div id="screen-ready" class="screen">
-  <div class="card max-w-md mx-auto text-center fade-in">
-    <p class="text-gray-300 mb-2">סבב <span id="ready-round"></span> מתוך <span id="ready-total"></span></p>
-    <p class="text-3xl font-bold mb-8" id="ready-name"></p>
-    <button class="btn btn-primary w-full" onclick="app.startTurn()">לחץ לחשיפת הקלף</button>
-  </div>
-</div>
-
-<div id="screen-game" class="screen flex flex-col items-center justify-center">
-  <div class="relative w-48 h-48 mb-4">
-    <svg class="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
-      <circle cx="50" cy="50" r="42" stroke="rgba(255,255,255,0.1)" stroke-width="8" fill="none"/>
-      <circle id="timer-ring" cx="50" cy="50" r="42" stroke="#22c55e" stroke-width="8" fill="none" stroke-dasharray="264" stroke-dashoffset="264" stroke-linecap="round"/>
-    </svg>
-    <div class="absolute inset-0 flex items-center justify-center">
-      <span id="timer-text" class="text-5xl font-black">60</span>
+    <div style="margin-top: 1rem;">
+      <span class="label">משך סיבוב (שניות)</span>
+      <input type="number" id="roundTime" value="60" min="15" max="180">
     </div>
-  </div>
-  <div id="taboo-card" class="taboo-card w-full max-w-md">
-    <div id="card-word" class="text-3xl font-black mb-4">מילה</div>
-    <div class="w-full h-px bg-gray-200 my-4"></div>
-    <div id="card-forbidden" class="text-sm font-bold text-red-600 space-y-1"></div>
-  </div>
-  <div class="w-full max-w-md mt-6 grid grid-cols-2 gap-4">
-    <button class="btn btn-primary" onclick="app.score(1)">הצלחה +1</button>
-    <button class="btn btn-danger" onclick="app.score(-1)">טאבו / דילוג -1</button>
+    <button class="btn btn-secondary" style="margin-top: 1.5rem;" onclick="startGame()">התחל סיבוב</button>
+    <button class="btn btn-outline" style="margin-top: 0.5rem;" onclick="showScreen('screen-welcome')">חזרה</button>
   </div>
 </div>
 
-<div id="screen-turn-end" class="screen">
-  <div class="card max-w-md mx-auto text-center fade-in">
-    <h2 class="text-3xl font-black text-red-500 mb-2" id="turn-end-msg">נגמר הזמן!</h2>
-    <p class="text-2xl font-bold mb-6" id="turn-end-points">+0 נקודות</p>
-    <div class="space-y-2 mb-6" id="turn-end-scoreboard"></div>
-    <button class="btn btn-primary w-full" id="turn-end-btn" onclick="app.nextParticipant()">העבר למשתתף הבא</button>
+<div class="screen fade-in" id="screen-game">
+  <div class="card" style="max-width: 460px; margin: 0 auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 1rem;">
+      <div>
+        <div class="label">קבוצה נוכחית</div>
+        <div id="currentTeam" style="font-size:1.25rem; font-weight:700;">קבוצה א'</div>
+      </div>
+      <div id="timerDisplay" style="font-size:1.5rem; font-weight:700; color:#22c55e;">60</div>
+    </div>
+
+    <div style="display:flex; gap:0.5rem; margin-bottom: 1rem;">
+      <div class="participant" id="teamAScore" style="flex:1;">קבוצה א': <span id="scoreA">0</span></div>
+      <div class="participant" id="teamBScore" style="flex:1;">קבוצה ב': <span id="scoreB">0</span></div>
+    </div>
+
+    <div class="taboo-card fade-in" id="cardDisplay">
+      <div id="cardWord">לחץ על הבא כדי להתחיל</div>
+      <div id="cardForbidden" class="forbidden"></div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.75rem; margin-top: 1rem;">
+      <button class="btn btn-primary" onclick="scorePoint()">הצליח</button>
+      <button class="btn btn-danger" onclick="skipCard">דילג / טאבו</button>
+    </div>
+    <button class="btn btn-secondary" style="margin-top: 0.75rem;" onclick="nextCard()">הבא</button>
+    <button class="btn btn-outline" style="margin-top: 0.5rem;" onclick="endGame()">סיים משחק</button>
   </div>
 </div>
 
-<div id="screen-final" class="screen">
-  <div class="card max-w-md mx-auto text-center fade-in">
-    <h1 class="text-4xl font-black mb-4">המנצחים!</h1>
-    <div class="space-y-2 mb-6" id="final-list"></div>
-    <button class="btn btn-primary w-full" onclick="app.newGame()">משחק חדש</button>
+<div class="screen fade-in" id="screen-results">
+  <div class="card" style="max-width: 420px; margin: 0 auto; text-align:center;">
+    <h2 style="margin-bottom: 1rem;">תוצאות סופיות</h2>
+    <div class="leaderboard-item">
+      <span id="resTeamA">קבוצה א'</span>
+      <span id="resScoreA">0</span>
+    </div>
+    <div class="leaderboard-item">
+      <span id="resTeamB">קבוצה ב'</span>
+      <span id="resScoreB">0</span>
+    </div>
+    <div id="resWinner" style="margin:1rem 0; font-size:1.25rem; font-weight:700; color:#22c55e;">תיקו!</div>
+    <button class="btn btn-primary" onclick="showScreen('screen-setup')">משחק חדש</button>
   </div>
 </div>
 
 <script>
-const DECK = [
-  {word:"ירושלים",forbidden:["ישראל","בירה","כותל","דת"]},
-  {word:"תל אביב",forbidden:["חוף","מגדלים","מרכז","חילוניים"]},
-  {word:"חומוס",forbidden:["טחינה","פיתה","גרגירים","לימון"]},
-  {word:"פלאפל",forbidden:["כדור","חומוס","פיתה","שמן"]},
-  {word:"שווארמה",forbidden:["בשר","פיתה","טחינה","כרוב"]},
-  {word:"שוק מחנה יהודה",forbidden:["פירות","ירקות","ריחות","ירושלים"]},
-  {word:"חנוכה",forbidden:["נרות","סביבון","סופגנייה","מתתיהו"]},
-  {word:"פסח",forbidden:["מצה","יציאת מצרים","ליל הסדר","חמץ"]},
-  {word:"יום העצמאות",forbidden:["מנגל","דגלים","צה"ל","הרצל"]},
-  {word:"כותל המערבי",forbidden:["תפילה","אבנים","ירושלים","דת"]},
-  {word:"חלה",forbidden:["שבת","קלועה","בצק","מתוק"]},
-  {word:"מצה",forbidden:["פסח","חמץ","יבש","מר"]},
-  {word:"סביבון",forbidden:["חנוכה","סיבוב","אותיות","נס"]},
-  {word:"סופגנייה",forbidden:["ריבה","חנוכה","שמן","אבקת סוכר"]},
-  {word:"חציל",forbidden:["סגול","קליפה","סלט","באבא גנוש"]},
-  {word:"סלט ירקות",forbidden:["עגבנייה","מלפפון","בצל","שמן"]},
-  {word:"עגבנייה",forbidden:["אדום","סלט","קטשופ","ירק"]},
-  {word:"מלפפון",forbidden:["ירוק","חמוץ","סלט","חמיץ"]},
-  {word:"תפוז",forbidden:["הדר","קליפה","מתוק","מיץ"]},
-  {word:"בננה",forbidden:["צהוב","קוף","קליפה","פרי"]},
-  {word:"אבטיח",forbidden:["קיץ","אדום","גרעינים","מתוק"]},
-  {word:"מלון",forbidden:["קיץ","מתוק","קליפה","פרי"]},
-  {word:"ענבים",forbidden:["אשכול","יין","ירוק","אדום"]},
-  {word:"תות שדה",forbidden:["אדום","קטן","מתוק","קצפת"]},
-  {word:"אננס",forbidden:["קוצני","צהוב","טרופי","פרי"]},
-  {word:"מנגו",forbidden:["צהוב","מתוק","גרעין","פרי"]},
-  {word:"אבוקדו",forbidden:["ירוק","גוואקמולי","קליפה","שמן"]},
-  {word:"תפוח אדמה",forbidden:["אדמה","צ'יפס","פירה","בישול"]},
-  {word:"בטטה",forbidden:["כתום","תפוח אדמה","אפוי","מתוק"]},
-  {word:"בצל",forbidden:["דמעה","לבן","קליפה","בישול"]},
-  {word:"שום",forbidden:["ריח","לבן","שן","בישול"]},
-  {word:"גזר",forbidden:["כתום","ארנב","סלט","מבושל"]},
-  {word:"תפוח",forbidden:["אדום","ירוק","קליפה","פרי"]},
-  {word:"אגס",forbidden:["ירוק","צורת אגס","מתוק","פרי"]},
-  {word:"אפרסק",forbidden:["רך","גולען","ורוד","פרי"]},
-  {word:"שזיף",forbidden:["סגול","גולען","מתוק","פרי"]},
-  {word:"דובדבן",forbidden:["אדום","קטן","גולען","עוגה"]},
-  {word:"חמין",forbidden:["שבת","ביצה","תפוח אדמה","בשר"]},
-  {word:"קוסקוס",forbidden:["דגן","ירקות","בשר","מרוקאי"]},
-  {word:"פסטה",forbidden:["איטליה","רוטב","בצק","ספגטי"]},
-  {word:"פיצה",forbidden:["איטליה","גבינה","עגבנייה","בצק"]},
-  {word:"המבורגר",forbidden:["בשר","לחמנייה","גבינה","צ'יפס"]},
-  {word:"נקניקיה",forbidden:["לחמנייה","קטשופ","חרדל","בשר"]},
-  {word:"שניצל",forbidden:["עוף","פירורי לחם","טיגון","צלחת"]},
-  {word:"חומוסיה",forbidden:["חומוס","פיתה","מסעדה","טחינה"]},
-  {word:"בגד ים",forbidden:["ים","בריכה","חוף","בגד"]},
-  {word:"מגבת",forbidden:["ים","בריכה","ייבוש","בד"]},
-  {word:"משקפי שמש",forbidden:["שמש","עיניים","כהות","אופנה"]},
-  {word:"כובע",forbidden:["ראש","שמש","גשם","בד"]},
-  {word:"סנדל",forbidden:["רגל","קיץ","רצועה","נעל"]},
-  {word:"קרם הגנה",forbidden:["שמש","עור","כוויה","קרם"]},
-  {word:"כדור ים",forbidden:["חוף","ים","משחק","מתנפח"]},
-  {word:"מצוף",forbidden:["ים","שחייה","בטיחות","צף"]},
-  {word:"שנורקל",forbidden:["ים","צלילה","נשימה","צינור"]},
-  {word:"מסכת צלילה",forbidden:["ים","עיניים","אף","צלילה"]},
-  {word:"סירה",forbidden:["ים","מפרש","משוט","מים"]},
-  {word:"חכה",forbidden:["דג","ים","חוט","דייג"]},
-  {word:"דג",forbidden:["ים","קשקשים","סנפיר","שחייה"]},
-  {word:"כריש",forbidden:["ים","שיניים","טורף","מסוכן"]},
-  {word:"דולפין",forbidden:["ים","יונק","קפיצה","חכם"]}
+const cards = [
+  { word: "קפה", forbidden: ["קפאין", "בוקר", "נוזל", "שחור", "נס"] },
+  { word: "ים", forbidden: ["מים", "חוף", "גל", "מלח", "קיץ"] },
+  { word: "כלב", forbidden: ["חיית מחמד", "נביחות", "זנב", "בית", "ידיד"] },
+  { word: "פיצה", forbidden: ["איטליה", "בצק", "גבינה", "עגבנייה", "משולש"] },
+  { word: "ספר", forbidden: ["קריאה", "דפים", "כריכה", "סיפור", "ספרייה"] },
+  { word: "שעון", forbidden: ["זמן", "שעה", "דקה", "יד", "קיר"] },
+  { word: "חלב", forbidden: ["פרה", "לבן", "סידן", "קפה", "בקבוק"] },
+  { word: "מנורה", forbidden: ["אור", "חשמל", "נורה", "תקרה", "בהיר"] },
+  { word: "חלון", forbidden: ["זכוכית", "בית", "אור", "פתיחה", "סגירה"] },
+  { word: "טלפון", forbidden: ["שיחה", "מסך", "סוללה", "הודעה", "נייד"] }
 ];
 
-const app = {
-  mode: null,
-  participants: [],
-  currentParticipantIndex: 0,
-  currentRound: 1,
-  totalRounds: 3,
-  turnDuration: 60,
-  timeLeft: 60,
-  timerId: null,
-  deck: [],
+let state = {
+  teamA: "קבוצה א'",
+  teamB: "קבוצה ב'",
+  roundTime: 60,
+  scoreA: 0,
+  scoreB: 0,
+  currentTeam: "A",
   cardIndex: 0,
-  turnScore: 0,
-  audioCtx: null,
-
-  init(){
-    this.showScreen('screen-welcome');
-    document.body.addEventListener('click', () => this.getAudioCtx(), {once: true});
-  },
-  getAudioCtx(){
-    if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  },
-  playTone(freq, type='sine', duration=0.1){
-    if (!this.audioCtx) return;
-    const osc = this.audioCtx.createOscillator();
-    const gain = this.audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.1, this.audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + duration);
-    osc.connect(gain); gain.connect(this.audioCtx.destination);
-    osc.start(); osc.stop(this.audioCtx.currentTime + duration);
-  },
-  showScreen(id){
-    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    const el = document.getElementById(id);
-    if (el) el.classList.add('active');
-  },
-  goMode(){ this.showScreen('screen-mode'); },
-  setup(mode){
-    this.mode = mode;
-    const prefix = mode === 'teams' ? 'קבוצה' : 'שחקן';
-    this.participants = [
-      {name: `${prefix} 1`, score: 0},
-      {name: `${prefix} 2`, score: 0}
-    ];
-    this.totalRounds = 3;
-    this.turnDuration = 60;
-    this.renderSetup();
-    this.showScreen('screen-setup');
-  },
-  renderSetup(){
-    const container = document.getElementById('setup-list');
-    container.innerHTML = this.participants.map((p,i) => `
-      <div class="flex gap-2 items-center mb-3 bg-white/05 p-3 rounded-lg border border-white/10">
-        <input type="text" value="${p.name}" onchange="app.participants[${i}].name=this.value" class="flex-1 text-right">
-        ${this.participants.length > 2 ? `<button class="text-red-400 hover:text-red-300" onclick="app.removeParticipant(${i})">✕</button>` : ''}
-      </div>
-    `).join('');
-    document.getElementById('setup-rounds').textContent = this.totalRounds;
-    document.getElementById('setup-time').textContent = this.turnDuration;
-  },
-  addParticipant(){
-    const prefix = this.mode === 'teams' ? 'קבוצה' : 'שחקן';
-    this.participants.push({name: `${prefix} ${this.participants.length + 1}`, score: 0});
-    this.renderSetup();
-  },
-  removeParticipant(i){
-    if (this.participants.length <= 2) return;
-    this.participants.splice(i, 1);
-    this.renderSetup();
-  },
-  changeRounds(d){
-    this.totalRounds = Math.max(1, this.totalRounds + d);
-    document.getElementById('setup-rounds').textContent = this.totalRounds;
-  },
-  changeTime(d){
-    this.turnDuration = Math.max(15, this.turnDuration + d);
-    document.getElementById('setup-time').textContent = this.turnDuration;
-  },
-  startGame(){
-    this.currentRound = 1;
-    this.currentParticipantIndex = 0;
-    this.deck = this.shuffle([...DECK]);
-    this.cardIndex = 0;
-    this.showScreen('screen-raffle');
-    this.runRaffle();
-  },
-  shuffle(array){
-    for (let i = array.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [array[i], array[j]] = [array[j], array[i]];
-    }
-    return array;
-  },
-  runRaffle(){
-    const names = this.participants.map(p => p.name);
-    const container = document.getElementById('raffle-list');
-    const result = document.getElementById('raffle-result');
-    const continueBtn = document.getElementById('raffle-continue');
-    result.classList.add('hidden');
-    continueBtn.classList.add('hidden');
-    let i = 0, step = 0, speed = 40;
-    const winnerIndex = Math.floor(Math.random() * names.length);
-    const loop = () => {
-      container.innerHTML = names.map((n, idx) => {
-        const active = idx === (i % names.length);
-        return `<div class="slot-item ${active ? 'bg-green-500 text-white' : 'bg-gray-700 text-gray-300'}">${n}</div>`;
-      }).join('');
-      this.playTone(600 + (i % 5) * 80, 'sine', 0.03);
-      i++; step++;
-      if (step < 50) {
-        speed += 3;
-        setTimeout(loop, speed);
-      } else {
-        container.innerHTML = names.map((n, idx) => {
-          const win = idx === winnerIndex;
-          return `<div class="slot-item ${win ? 'bg-green-500 text-white ring-2 ring-yellow-400' : 'bg-gray-700 text-gray-300'}">${n}</div>`;
-        }).join('');
-        document.getElementById('raffle-winner').textContent = names[winnerIndex];
-        result.classList.remove('hidden');
-        continueBtn.classList.remove('hidden');
-        this.currentParticipantIndex = winnerIndex;
-        this.createConfetti();
-        this.playTone(800, 'sine', 0.3);
-        setTimeout(() => this.playTone(1100, 'sine', 0.3), 0.15);
-      }
-    };
-    loop();
-  },
-  createConfetti(){
-    const colors = ['#ef4444','#22c55e','#3b82f6','#f59e0b','#e879f9'];
-    for (let i = 0; i < 40; i++) {
-      const el = document.createElement('div');
-      el.className = 'confetti-piece';
-      el.style.left = Math.random() * 100 + 'vw';
-      el.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
-      el.style.animationDuration = (Math.random() * 1 + 0.8) + 's';
-      document.body.appendChild(el);
-      setTimeout(() => el.remove(), 2000);
-    }
-  },
-  showReady(){
-    const p = this.participants[this.currentParticipantIndex];
-    document.getElementById('ready-round').textContent = this.currentRound;
-    document.getElementById('ready-total').textContent = this.totalRounds;
-    document.getElementById('ready-name').textContent = p.name;
-    this.showScreen('screen-ready');
-  },
-  startTurn(){
-    this.turnScore = 0;
-    this.timeLeft = this.turnDuration;
-    this.nextCard();
-    this.startTimer();
-    this.showScreen('screen-game');
-  },
-  startTimer(){
-    clearInterval(this.timerId);
-    this.timerId = setInterval(() => this.tick(), 1000);
-    this.tick();
-  },
-  tick(){
-    const ring = document.getElementById('timer-ring');
-    const text = document.getElementById('timer-text');
-    const circ = 264;
-    const offset = circ * (this.timeLeft / this.turnDuration);
-    ring.style.strokeDashoffset = offset;
-    text.textContent = this.timeLeft;
-    if (this.timeLeft <= 10) {
-      ring.style.stroke = '#ef4444';
-      text.classList.add('text-red-500');
-      if (this.timeLeft > 0) this.playTone(900, 'sine', 0.05);
-    } else {
-      ring.style.stroke = '#22c55e';
-      text.classList.remove('text-red-500');
-    }
-    if (this.timeLeft <= 0) {
-      clearInterval(this.timerId);
-      this.playTone(140, 'sawtooth', 0.6);
-      this.endTurn();
-    } else {
-      this.timeLeft--;
-    }
-  },
-  nextCard(){
-    if (this.cardIndex >= this.deck.length) {
-      this.deck = this.shuffle([...DECK]);
-      this.cardIndex = 0;
-    }
-    const card = this.deck[this.cardIndex++];
-    document.getElementById('card-word').textContent = card.word;
-    document.getElementById('card-forbidden').innerHTML = card.forbidden.map(f => `<div class="forbidden">• ${f}</div>`).join('');
-  },
-  score(delta){
-    this.turnScore += delta;
-    this.playTone(delta > 0 ? 1000 : 220, 'sine', 0.1);
-    this.nextCard();
-  },
-  endTurn(){
-    clearInterval(this.timerId);
-    const p = this.participants[this.currentParticipantIndex];
-    p.score += this.turnScore;
-    const sign = this.turnScore >= 0 ? '+' : '';
-    document.getElementById('turn-end-msg').textContent = 'נגמר הזמן!';
-    document.getElementById('turn-end-points').textContent = `${sign}${this.turnScore} נקודות`;
-    document.getElementById('turn-end-btn').textContent = this.mode === 'teams' ? 'העבר לקבוצה הבאה' : 'העבר לשחקן הבא';
-    const board = this.participants.map((pp, idx) => `
-      <div class="leaderboard-item ${idx === this.currentParticipantIndex ? 'font-bold text-green-400' : ''}">
-        <span>${pp.name}</span>
-        <span>${pp.score}</span>
-      </div>
-    `).join('');
-    document.getElementById('turn-end-scoreboard').innerHTML = board;
-    this.showScreen('screen-turn-end');
-  },
-  nextParticipant(){
-    this.currentParticipantIndex++;
-    if (this.currentParticipantIndex >= this.participants.length) {
-      this.currentParticipantIndex = 0;
-      this.currentRound++;
-      if (this.currentRound > this.totalRounds) {
-        this.showFinal();
-      } else {
-        this.showReady();
-      }
-    } else {
-      this.showReady();
-    }
-  },
-  showFinal(){
-    const sorted = [...this.participants].sort((a,b) => b.score - a.score);
-    document.getElementById('final-list').innerHTML = sorted.map((p,i) => `
-      <div class="leaderboard-item ${i===0 ? 'text-yellow-400 font-black' : ''}">
-        <span>${i+1}. ${p.name}</span>
-        <span>${p.score} נקודות</span>
-      </div>
-    `).join('');
-    this.showScreen('screen-final');
-  },
-  newGame(){
-    this.participants.forEach(p => p.score = 0);
-    this.currentRound = 1;
-    this.currentParticipantIndex = 0;
-    this.showScreen('screen-welcome');
-  }
+  timeLeft: 0,
+  timer: null,
+  shuffled: []
 };
 
-app.init();
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  const el = document.getElementById(id);
+  if (el) el.classList.add('active');
+}
+
+function shuffle(array) {
+  return array.sort(() => Math.random() - 0.5);
+}
+
+function startGame() {
+  state.teamA = document.getElementById('teamA').value || "קבוצה א'";
+  state.teamB = document.getElementById('teamB').value || "קבוצה ב'";
+  state.roundTime = parseInt(document.getElementById('roundTime').value) || 60;
+  state.scoreA = 0;
+  state.scoreB = 0;
+  state.currentTeam = "A";
+  state.cardIndex = 0;
+  state.shuffled = shuffle([...cards]);
+  updateScores();
+  showScreen('screen-game');
+  startRound();
+}
+
+function startRound() {
+  state.timeLeft = state.roundTime;
+  document.getElementById('timerDisplay').textContent = state.timeLeft;
+  document.getElementById('timerDisplay').style.color = "#22c55e";
+  updateTeamUI();
+  nextCard();
+
+  if (state.timer) clearInterval(state.timer);
+  state.timer = setInterval(() => {
+    state.timeLeft--;
+    document.getElementById('timerDisplay').textContent = state.timeLeft;
+    if (state.timeLeft <= 0) {
+      clearInterval(state.timer);
+      switchTeam();
+    }
+  }, 1000);
+}
+
+function updateTeamUI() {
+  const isA = state.currentTeam === "A";
+  document.getElementById('currentTeam').textContent = isA ? state.teamA : state.teamB;
+  document.getElementById('teamAScore').classList.toggle('active', isA);
+  document.getElementById('teamBScore').classList.toggle('active', !isA);
+}
+
+function updateScores() {
+  document.getElementById('scoreA').textContent = state.scoreA;
+  document.getElementById('scoreB').textContent = state.scoreB;
+}
+
+function nextCard() {
+  if (state.cardIndex >= state.shuffled.length) {
+    endGame();
+    return;
+  }
+  const card = state.shuffled[state.cardIndex];
+  document.getElementById('cardWord').textContent = card.word;
+  document.getElementById('cardForbidden').textContent = "מילים אסורות: " + card.forbidden.join(", ");
+  state.cardIndex++;
+}
+
+function scorePoint() {
+  if (state.currentTeam === "A") state.scoreA++;
+  else state.scoreB++;
+  updateScores();
+  nextCard();
+}
+
+function skipCard() {
+  nextCard();
+}
+
+function switchTeam() {
+  state.currentTeam = state.currentTeam === "A" ? "B" : "A";
+  state.cardIndex = 0;
+  state.shuffled = shuffle([...cards]);
+  updateTeamUI();
+  nextCard();
+}
+
+function endGame() {
+  clearInterval(state.timer);
+  document.getElementById('resTeamA').textContent = state.teamA;
+  document.getElementById('resScoreA').textContent = state.scoreA;
+  document.getElementById('resTeamB').textContent = state.teamB;
+  document.getElementById('resScoreB').textContent = state.scoreB;
+  const winner = state.scoreA > state.scoreB ? state.teamA : state.scoreB > state.scoreA ? state.teamB : null;
+  document.getElementById('resWinner').textContent = winner ? `המנצחת: ${winner}!` : "תיקו!";
+  showScreen('screen-results');
+}
 </script>
 
 </body>

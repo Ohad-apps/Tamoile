@@ -53,6 +53,9 @@ jobs:
           const title = process.env.ISSUE_TITLE;
           const body = process.env.ISSUE_BODY;
 
+          const NVIDIA_BASE = 'https://' + 'integrate.api.nvidia.com/v1';
+          const LOCAL_BASE = 'http://' + 'localhost:4173/';
+
           if (!apiKey) {
             console.error("Missing NVIDIA_API_KEY secret!");
             process.exit(1);
@@ -116,7 +119,7 @@ jobs:
 
           let liveModels = [];
           try {
-            const modelsRes = await fetch("[https://integrate.api.nvidia.com/v1/models](https://integrate.api.nvidia.com/v1/models)", {
+            const modelsRes = await fetch(`${NVIDIA_BASE}/models`, {
               headers: { "Authorization": `Bearer ${apiKey}` }
             });
             if (modelsRes.ok) {
@@ -165,7 +168,7 @@ jobs:
             }
             if (Object.keys(files).length > 0) return files;
 
-            // Strategy 3: Generic fenced code blocks by language (```html, ```css, ```js, ```json)
+            // Strategy 3: Generic fenced code blocks by language
             const langMap = { html: 'index.html', css: 'style.css', js: 'app.js', javascript: 'app.js', json: 'data.json' };
             const genericBlockRegex = /```(html|css|javascript|js|json)\s*\n([\s\S]*?)```/gi;
             while ((match = genericBlockRegex.exec(cleaned)) !== null) {
@@ -186,7 +189,7 @@ jobs:
               const timeout = setTimeout(() => controller.abort(), 90000);
 
               try {
-                const response = await fetch("[https://integrate.api.nvidia.com/v1/chat/completions](https://integrate.api.nvidia.com/v1/chat/completions)", {
+                const response = await fetch(`${NVIDIA_BASE}/chat/completions`, {
                   method: "POST",
                   signal: controller.signal,
                   headers: {
@@ -304,7 +307,7 @@ jobs:
                 await dialog.dismiss();
               });
 
-              await page.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
+              await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });
 
               const missingHandlers = await page.evaluate(() => {
                 const missing = [];

@@ -77,7 +77,8 @@ jobs:
             .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
             .join('\n\n');
 
-          const basePrompt = `You are a senior web developer. Solve this GitHub issue by updating or creating files in the repository.
+          const basePrompt = `You are a senior web developer building mobile-first Hebrew RTL party games and web apps.
+          Solve this GitHub issue by creating or updating files in the repository:
           Title: ${title}
           Description:
           ${body}
@@ -85,13 +86,16 @@ jobs:
           Current repository files:
           ${contextStr}
 
-          CRITICAL RULES:
-          1. Return ONLY a valid JSON object mapping relative file paths to their full file contents (or null to delete a file). Example:
-             {"index.html": "<!DOCTYPE html>..."}
-          2. Do NOT wrap the JSON in markdown fences or add text outside the JSON.
-          3. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener.
-          4. Never leave unescaped single quotes (') or double quotes (") inside Hebrew words (write ציפס instead of צ'יפס).
-          5. Do NOT use blocking browser dialogs like alert(), confirm(), or prompt().`;
+          CRITICAL ARCHITECTURE & QUALITY RULES:
+          1. Return ONLY a valid JSON object mapping relative file paths to their full file contents (or null to delete a file). Do NOT wrap in markdown fences or add text outside the JSON.
+          2. MODULAR 4-FILE STANDARD: Always organize the application cleanly into 4 modular files by default:
+             - "index.html": Clean semantic HTML5 structure only (dir="rtl" lang="he"), linking style.css and app.js (with defer).
+             - "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth screen transitions, high-contrast game cards).
+             - "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI event handlers.
+             - "data.json": Valid JSON array/object holding all game content (cards, words, questions, prompts) with a small fallback in app.js just in case.
+          3. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
+          4. Never leave unescaped single quotes (') or double quotes (") inside Hebrew words (write ציפס instead of צ'יפס, גינס instead of ג'ינס).
+          5. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
 
           const preferred = [
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -220,13 +224,24 @@ jobs:
               throw new Error('Truncated index.html: missing closing </html> tag.');
             }
 
-            // 1. בדיקת תחביר לכל סקריפט פנימי
+            // 1. Validate JSON data files if present
+            if (fs.existsSync('data.json')) {
+              JSON.parse(fs.readFileSync('data.json', 'utf8'));
+            }
+
+            // 2. Syntax check inline and external JS files
             const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
             scripts.forEach((m, idx) => {
               new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
+            if (fs.existsSync('app.js')) {
+              const appCode = fs.readFileSync('app.js', 'utf8');
+              if (!/\b(import|export)\b/.test(appCode)) {
+                new vm.Script(appCode, { filename: 'app.js' });
+              }
+            }
 
-            // 2. הפעלת שרת מקומי ובדיקת כל הכפתורים בכל המסכים בדפדפן אמיתי
+            // 3. Run local server and simulate full multi-screen user clicks in Chromium
             const server = await startLocalServer(4173);
             const browser = await chromium.launch();
             try {
@@ -241,7 +256,7 @@ jobs:
 
               await page.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
 
-              // בדיקה סטטית: שכל פונקציה ב-onclick באמת קיימת ב-window
+              // Verify all inline onclick functions exist
               const missingHandlers = await page.evaluate(() => {
                 const missing = [];
                 document.querySelectorAll('[onclick]').forEach(el => {
@@ -257,7 +272,7 @@ jobs:
                 throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
               }
 
-              // 3. סימולציית לחיצות עומק (מעבר בין מסכים ולחיצה על כפתורים גלויים)
+              // Click through 12 sequential interactions across screens
               const clickedTexts = new Set();
               for (let step = 0; step < 12; step++) {
                 const visibleButtons = page.locator('button:visible, [role="button"]:visible, .mode-card:visible');
@@ -268,7 +283,7 @@ jobs:
                 for (let i = 0; i < count; i++) {
                   const candidate = visibleButtons.nth(i);
                   const label = (await candidate.innerText()).trim() || `btn-${i}`;
-                  if (!clickedTexts.has(`${step}-${label}`) && !clickedTexts.has(label)) {
+                  if (!clickedTexts.has(label)) {
                     targetBtn = candidate;
                     clickedTexts.add(label);
                     break;
@@ -289,7 +304,7 @@ jobs:
                 }
               }
 
-              // 4. סריקה אחרונה לוודא שאף כפתור שנוצר דינמית לא קורא לפונקציה חסרה
+              // Re-check dynamically generated buttons
               const dynamicMissing = await page.evaluate(() => {
                 const missing = [];
                 document.querySelectorAll('[onclick]').forEach(el => {
@@ -329,7 +344,7 @@ jobs:
 
             try {
               await verifyAllScreensAndButtons();
-              console.log("✅ Full E2E verification passed! Every screen and button works.");
+              console.log("✅ Full E2E verification passed! Modular files valid and all buttons work.");
               success = true;
               break;
             } catch (err) {

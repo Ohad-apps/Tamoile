@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>טאבו - משחק מסיבות</title>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;700;900&family=Vazirmatn:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Vazirmatn', 'Rubik', sans-serif; direction: rtl; background: #0f172a; color: #fff; overflow-x: hidden; }
+  .screen { display: none; min-height: 100vh; padding: 1rem; }
+  .screen.active { display: block; }
+  .no-scroll { overflow: hidden; touch-action: none; position: fixed; width: 100%; }
+  .card { background: linear-gradient(135deg, #1e293b, #334155); border-radius: 1.5rem; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); }
+  .btn { width: 100%; padding: 1rem; border-radius: 1rem; font-weight: 700; font-size: 1.1rem; cursor: pointer; border: none; transition: transform .1s; }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: #22c55e; color: #fff; }
+  .btn-danger { background: #ef4444; color: #fff; }
+  .btn-secondary { background: #3b82f6; color: #fff; }
+  .btn-outline { background: transparent; border: 2px solid #fff; color: #fff; }
+  .taboo-card { background: #fff; color: #111; border-radius: 1rem; padding: 2rem; min-height: 300px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; font-size: 1.5rem; font-weight: 700; }
+  .forbidden { margin-top: 1rem; font-size: 1rem; color: #dc2626; font-weight: 600; }
+  .timer-ring { width: 120px; height: 120px; }
+  .timer-ring circle { transition: stroke-dashoffset 0.1s linear; }
+  .participant { padding: 0.75rem 1rem; border-radius: 0.75rem; margin-bottom: 0.5rem; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); cursor: pointer; text-align: center; }
+  .participant.active { background: #22c55e; color: #fff; animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.7} }
+  input { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 0.5rem; border-radius: 0.5rem; width: 100%; text-align: right; }
+  select { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 0.5rem; border-radius: 0.5rem; width: 100%; }
+  .leaderboard-item { display: flex; justify-content: space-between; padding: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.1); }
+</style>
+</head>
+<body class="antialiased">
+
+<div id="screen-welcome" class="screen active">
+  <div class="card max-w-md mx-auto text-center">
+    <h1 class="text-5xl font-black mb-2 tracking-tighter">טאבו</h1>
+    <p class="text-gray-300 mb-8">משחק המסיבות המושלם בעברית</p>
+    <button class="btn btn-primary" onclick="app.goMode()">התחל משחק</button>
+  </div>
+</div>
+
+<div id="screen-mode" class="screen">
+  <div class="max-w-md mx-auto">
+    <h2 class="text-2xl font-bold mb-6 text-center">בחירת מצב משחק</h2>
+    <div class="space-y-3">
+      <button class="btn btn-secondary" onclick="app.setup('teams')">תחרות

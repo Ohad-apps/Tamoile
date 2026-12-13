@@ -75,6 +75,7 @@ jobs:
           import path from 'path';
           import http from 'http';
           import vm from 'vm';
+          import { execFileSync } from 'child_process';
           import { chromium } from 'playwright';
 
           const apiKey = process.env.NVIDIA_API_KEY;
@@ -85,8 +86,16 @@ jobs:
           const LOCAL_BASE = 'http://' + 'localhost:4173/';
           const ROOT_DIR = process.cwd();
 
-          // רשימת קבצים מותרים לכתיבה בשורש הפרויקט (הגנה מפני Path Traversal ודריסת קבצים)
-          const ALLOWED_FILES = new Set(['index.html', 'style.css', 'app.js', 'data.json']);
+          // מודל היברידי: 4 קבצי ליבה חובה + הרחבות מבוקרות בשורש הפרויקט (הגנה מפני Path Traversal)
+          const CORE_FILES = new Set(['index.html', 'style.css', 'app.js', 'data.json']);
+          const BLOCKED_ROOT_FILES = new Set(['agent.mjs', 'package.json', 'package-lock.json']);
+          const EXTRA_FILE_REGEX = /^[a-zA-Z0-9_-]+\.(js|json|svg)$/i;
+
+          function isAllowedFile(fileName) {
+            if (BLOCKED_ROOT_FILES.has(fileName.toLowerCase())) return false;
+            if (CORE_FILES.has(fileName)) return true;
+            return EXTRA_FILE_REGEX.test(fileName);
+          }
 
           if (!apiKey) {
             console.error("Missing NVIDIA_API_KEY secret!");
@@ -100,7 +109,7 @@ jobs:
               const fullPath = path.join(dir, entry.name);
               if (entry.isDirectory()) {
                 getRepoFiles(fullPath, fileList);
-              } else if (/\.(html|css|js|mjs|json)$/i.test(entry.name)) {
+              } else if (/\.(html|css|js|mjs|json|svg)$/i.test(entry.name)) {
                 fileList[fullPath] = fs.readFileSync(fullPath, 'utf8');
               }
             }
@@ -114,7 +123,7 @@ jobs:
             .join('\n\n');
 
           const basePrompt = `You are a senior web developer building mobile-first Hebrew RTL party games and interactive web apps.
-          Solve this GitHub issue by creating or updating the 4 modular files in the repository:
+          Solve this GitHub issue by creating or updating the files in the repository:
           Title: ${title}
           Description:
           ${body}
@@ -123,7 +132,9 @@ jobs:
           ${contextStr || '(Empty repository - creating from scratch)'}
 
           CRITICAL OUTPUT & ARCHITECTURE RULES:
-          1. Organize the app cleanly into 4 files in the root directory: "index.html", "style.css", "app.js", and "data.json".
+          1. HYBRID ARCHITECTURE (Root Directory Only - NO subfolders):
+             - Core required files: "index.html", "style.css", "app.js", and "data.json".
+             - Optional modular extensions (ONLY when complexity justifies it, e.g. sound engine, extra datasets, or vector graphics): You may create additional root-level files matching [a-zA-Z0-9_-]+.(js|json|svg) such as "audio.js", "levels.json", or "logo.svg". Any extra .js file MUST be loaded properly in "index.html".
           2. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags. Example:
           ### index.html
           \`\`\`html
@@ -142,14 +153,14 @@ jobs:
           \`\`\`json
           [...]
           \`\`\`
-          3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css and app.js (with defer).
+          3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css, any optional helper .js files, and app.js (with defer).
           4. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards). Use the imported Hebrew font ("Rubik", sans-serif) and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
           5. "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a built-in fallback card array in case fetch('data.json') fails locally).
           6. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements.
           7. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
           8. HEBREW PUNCTUATION & STRING SAFETY (CRITICAL): Write natural, properly punctuated Hebrew (e.g., צ'יפס, ג'ינס, צה"ל, בע"מ). To prevent syntax errors:
-             - In "data.json": ALWAYS wrap keys and string values in double quotes ("), and strictly escape any internal double quotes (e.g., "צה\\"ל", "בע\\"מ"). Single quotes inside double-quoted JSON strings (e.g., "צ'יפס") do NOT need escaping.
-             - In "app.js": Prefer backticks (\`...\`) for strings containing Hebrew text, or escape internal quotes properly (e.g., 'צ\\'יפס' or "צה\\"ל"). Never leave unescaped matching quotes inside a string literal.
+             - In ".json" files: ALWAYS wrap keys and string values in double quotes ("), and strictly escape any internal double quotes (e.g., "צה\\"ל", "בע\\"מ"). Single quotes inside double-quoted JSON strings (e.g., "צ'יפס") do NOT need escaping.
+             - In ".js" files: Prefer backticks (\`...\`) for strings containing Hebrew text, or escape internal quotes properly (e.g., 'צ\\'יפס' or "צה\\"ל"). Never leave unescaped matching quotes inside a string literal.
           9. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
 
           let liveModels = [];
@@ -195,29 +206,35 @@ jobs:
             if (Object.keys(files).length > 0) return files;
 
             // Strategy 2: Any header/line containing the filename followed by a closed fenced code block
-            const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
+            const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json|svg))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
             while ((match = namedBlockRegex.exec(cleaned)) !== null) {
               const fp = match[1].trim();
               const content = match[2].trim();
               if (content) files[fp] = content;
             }
 
-            // Strategy 2.5: Recover truncated final named block if stream hit max_tokens before closing ```
-            const truncatedNamedRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]+)$/i;
-            const truncMatch = cleaned.match(truncatedNamedRegex);
-            if (truncMatch) {
-              const fp = truncMatch[1].trim();
-              const content = truncMatch[2].replace(/```\s*$/, "").trim();
-              if (content && !files[fp]) {
-                console.log(`⚠️ Recovered truncated block for ${fp} (${content.length} chars)`);
-                files[fp] = content;
+            // Strategy 2.5: Recover truncated final named block safely without swallowing prior closed blocks
+            const lastFenceIdx = cleaned.lastIndexOf('```');
+            if (lastFenceIdx !== -1) {
+              const tail = cleaned.slice(lastFenceIdx);
+              if (!tail.slice(3).includes('```')) {
+                const headerBeforeFence = cleaned.slice(0, lastFenceIdx).split('\n').slice(-3).join('\n');
+                const fileHeaderMatch = headerBeforeFence.match(/\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json|svg))\b/i);
+                if (fileHeaderMatch) {
+                  const fp = fileHeaderMatch[1].trim();
+                  const content = tail.replace(/^```[a-zA-Z]*\s*\n?/, '').trim();
+                  if (content && !files[fp]) {
+                    console.log(`⚠️ Recovered truncated block for ${fp} (${content.length} chars)`);
+                    files[fp] = content;
+                  }
+                }
               }
             }
             if (Object.keys(files).length > 0) return files;
 
             // Strategy 3: Generic fenced code blocks by language
-            const langMap = { html: 'index.html', css: 'style.css', js: 'app.js', javascript: 'app.js', json: 'data.json' };
-            const genericBlockRegex = /```(html|css|javascript|js|json)\s*\n([\s\S]*?)```/gi;
+            const langMap = { html: 'index.html', css: 'style.css', js: 'app.js', javascript: 'app.js', json: 'data.json', svg: 'graphic.svg' };
+            const genericBlockRegex = /```(html|css|javascript|js|json|svg)\s*\n([\s\S]*?)```/gi;
             while ((match = genericBlockRegex.exec(cleaned)) !== null) {
               const lang = match[1].toLowerCase();
               const targetFile = langMap[lang];
@@ -364,9 +381,10 @@ jobs:
           }
 
           async function verifyAllScreensAndButtons() {
-            for (const requiredFile of ALLOWED_FILES) {
+            // 1. אימות קיום 4 קבצי הליבה
+            for (const requiredFile of CORE_FILES) {
               if (!fs.existsSync(requiredFile)) {
-                throw new Error(`Missing required modular file: ${requiredFile}`);
+                throw new Error(`Missing required core file: ${requiredFile}`);
               }
             }
 
@@ -375,18 +393,45 @@ jobs:
               throw new Error('Truncated index.html: missing closing </html> tag.');
             }
 
-            JSON.parse(fs.readFileSync('data.json', 'utf8'));
+            // 2. אימות תחביר לכל קבצי ה-JSON וה-JS בשורש הפרויקט (כולל ES Modules)
+            const rootEntries = fs.readdirSync(ROOT_DIR, { withFileTypes: true });
+            for (const entry of rootEntries) {
+              if (!entry.isFile() || BLOCKED_ROOT_FILES.has(entry.name.toLowerCase())) continue;
 
+              if (/\.json$/i.test(entry.name)) {
+                try {
+                  JSON.parse(fs.readFileSync(entry.name, 'utf8'));
+                } catch (e) {
+                  throw new Error(`Invalid JSON syntax in ${entry.name}: ${e.message}`);
+                }
+              }
+
+              if (/\.js$/i.test(entry.name)) {
+                const jsSource = fs.readFileSync(entry.name, 'utf8');
+                const isModule = /\b(import|export)\b/.test(jsSource);
+                try {
+                  if (isModule) {
+                    execFileSync(process.execPath, ['--check', '--input-type=module'], {
+                      input: jsSource,
+                      stdio: ['pipe', 'pipe', 'pipe']
+                    });
+                  } else {
+                    execFileSync(process.execPath, ['--check', entry.name], { stdio: 'pipe' });
+                  }
+                } catch (e) {
+                  const stderr = e.stderr ? e.stderr.toString().trim() : e.message;
+                  throw new Error(`JavaScript syntax error in ${entry.name}:\n${stderr}`);
+                }
+              }
+            }
+
+            // 3. אימות סקריפטים מוטמעים ב-HTML
             const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
             scripts.forEach((m, idx) => {
               new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
 
-            const appCode = fs.readFileSync('app.js', 'utf8');
-            if (!/\b(import|export)\b/.test(appCode)) {
-              new vm.Script(appCode, { filename: 'app.js' });
-            }
-
+            // 4. בדיקות דפדפן E2E מלאות
             const server = await startLocalServer(4173);
             const browser = await chromium.launch();
             try {
@@ -478,11 +523,11 @@ jobs:
             console.log(`\n--- Attempt ${attempt} of 3 ---`);
             const filesMap = await generateFiles(currentPrompt);
 
-            // אימות קבצים מורשים
+            // אימות קבצים מורשים (4 ליבה + הרחבות מותרות בשורש)
             const validExtracted = {};
             for (const [rawPath, content] of Object.entries(filesMap)) {
               const normalizedPath = rawPath.replace(/^\.\/+/, '').trim();
-              if (!ALLOWED_FILES.has(normalizedPath)) {
+              if (!isAllowedFile(normalizedPath)) {
                 console.warn(`⚠️ Skipping unauthorized or nested file path from model: ${rawPath}`);
                 continue;
               }
@@ -494,11 +539,11 @@ jobs:
             }
 
             if (isNewProject) {
-              const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]);
+              const missingInitial = [...CORE_FILES].filter(f => !validExtracted[f]);
               if (missingInitial.length > 0 && Object.keys(validExtracted).length === 0) {
-                console.error(`❌ Attempt ${attempt} omitted all required files for new project`);
+                console.error(`❌ Attempt ${attempt} omitted all required core files for new project`);
                 if (attempt < 3) {
-                  currentPrompt = `Your previous output did not include valid files.\nYou MUST output the 4 files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
+                  currentPrompt = `Your previous output did not include valid files.\nYou MUST output the 4 core files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
                   continue;
                 }
               }
@@ -512,7 +557,7 @@ jobs:
 
             try {
               await verifyAllScreensAndButtons();
-              console.log("✅ Full E2E verification passed! Modular files valid and all buttons work.");
+              console.log("✅ Full E2E verification passed! All core & modular files valid and all buttons work.");
               success = true;
               break;
             } catch (err) {

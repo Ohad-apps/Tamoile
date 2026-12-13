@@ -1,4 +1,4 @@
-name: AI Coder Agent
+name: AI Coder Agent & Auto Deploy
 
 on:
   issues:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  code:
+  code-and-deploy:
     # אבטחה: הרצה רק אם התווית היא ai-code ומי שהדביק אותה הוא בעל הריפו או שותף מורשה
     if: >-
       contains(github.event.issue.labels.*.name, 'ai-code') &&
@@ -22,6 +22,12 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Checkout repository
@@ -51,6 +57,7 @@ jobs:
           fi
 
       - name: Run Self-Healing AI Agent on Issue
+        id: run_agent
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -106,7 +113,7 @@ jobs:
             .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
             .join('\n\n');
 
-          const basePrompt = `You are a senior web developer building mobile-first Hebrew RTL party games and web apps.
+          const basePrompt = `You are a senior web developer building mobile-first Hebrew RTL party games and interactive web apps.
           Solve this GitHub issue by creating or updating the 4 modular files in the repository:
           Title: ${title}
           Description:
@@ -135,12 +142,14 @@ jobs:
           \`\`\`json
           [...]
           \`\`\`
-          3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), linking style.css and app.js (with defer).
-          4. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards).
-          5. "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a built-in fallback card array).
+          3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css and app.js (with defer).
+          4. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards). Use the imported Hebrew font ("Rubik", sans-serif) and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
+          5. "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a built-in fallback card array in case fetch('data.json') fails locally).
           6. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements.
           7. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
-          8. Never leave unescaped single quotes (') or double quotes (") inside Hebrew words (write ציפס instead of צ'יפס, גינס instead of ג'ינס).
+          8. HEBREW PUNCTUATION & STRING SAFETY (CRITICAL): Write natural, properly punctuated Hebrew (e.g., צ'יפס, ג'ינס, צה"ל, בע"מ). To prevent syntax errors:
+             - In "data.json": ALWAYS wrap keys and string values in double quotes ("), and strictly escape any internal double quotes (e.g., "צה\\"ל", "בע\\"מ"). Single quotes inside double-quoted JSON strings (e.g., "צ'יפס") do NOT need escaping.
+             - In "app.js": Prefer backticks (\`...\`) for strings containing Hebrew text, or escape internal quotes properly (e.g., 'צ\\'יפס' or "צה\\"ל"). Never leave unescaped matching quotes inside a string literal.
           9. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
 
           let liveModels = [];
@@ -231,7 +240,11 @@ jobs:
               };
 
               try {
-                const response = await fetch(`${NVIDIA_BASE}/chat/completions`, { method: "POST", signal: controller.signal, headers: { "Authorization": `Bearer ${apiKey}`,
+                const response = await fetch(`${NVIDIA_BASE}/chat/completions`, {
+                  method: "POST",
+                  signal: controller.signal,
+                  headers: {
+                    "Authorization": `Bearer ${apiKey}`,
                     "Content-Type": "application/json"
                   },
                   body: JSON.stringify({
@@ -245,7 +258,7 @@ jobs:
 
                 if (!response.ok) {
                   clearTimeout(idleTimer);
-                  console.log(`🔴 Model ${model} HTTP${response.status}, skipping...`);
+                  console.log(`🔴 Model ${model} HTTP ${response.status}, skipping...`);
                   continue;
                 }
 
@@ -281,7 +294,15 @@ jobs:
                         fullThinking += delta.reasoning_content;
                         thinkingPrintBuffer += delta.reasoning_content;
                         if (thinkingPrintBuffer.includes("\n") || thinkingPrintBuffer.length >= 140) {
-                          console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`); thinkingPrintBuffer = ""; } }  if (delta.content) { if (!startedCoding) { if (thinkingPrintBuffer.trim()) { console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                          console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                          thinkingPrintBuffer = "";
+                        }
+                      }
+
+                      if (delta.content) {
+                        if (!startedCoding) {
+                          if (thinkingPrintBuffer.trim()) {
+                            console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
                             thinkingPrintBuffer = "";
                           }
                           console.log(`✍️ Model finished thinking and started writing code...`);
@@ -306,11 +327,37 @@ jobs:
 
                 if (combinedOutput.trim()) {
                   const parsed = extractFilesFromOutput(combinedOutput);
-                  console.log(`✅ Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`); return parsed; } else { console.log(`🟡 Model ${model} closed stream with 0 characters, trying next...`);
+                  console.log(`✅ Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`);
+                  return parsed;
+                } else {
+                  console.log(`🟡 Model ${model} closed stream with 0 characters, trying next...`);
                 }
               } catch (err) {
                 clearTimeout(idleTimer);
-                console.log(`🔴 Model ${model} failed: ${err.message}`); } } throw new Error("No working model produced extractable files."); }  function startLocalServer(port = 4173) { const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' }; const server = http.createServer((req, res) => { const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, ''); const safePath = path.resolve(ROOT_DIR, reqPath); if (!safePath.startsWith(ROOT_DIR) \vert{}\vert{} !fs.existsSync(safePath) \vert{}\vert{} fs.statSync(safePath).isDirectory()) { res.writeHead(404); return res.end('Not found'); } const ext = path.extname(safePath); res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
+                console.log(`🔴 Model ${model} failed: ${err.message}`);
+              }
+            }
+            throw new Error("No working model produced extractable files.");
+          }
+
+          function startLocalServer(port = 4173) {
+            const mime = {
+              '.html': 'text/html',
+              '.js': 'text/javascript',
+              '.mjs': 'text/javascript',
+              '.css': 'text/css',
+              '.json': 'application/json',
+              '.svg': 'image/svg+xml'
+            };
+            const server = http.createServer((req, res) => {
+              const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, '');
+              const safePath = path.resolve(ROOT_DIR, reqPath);
+              if (!safePath.startsWith(ROOT_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
+                res.writeHead(404);
+                return res.end('Not found');
+              }
+              const ext = path.extname(safePath);
+              res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
               fs.createReadStream(safePath).pipe(res);
             });
             return new Promise(resolve => server.listen(port, () => resolve(server)));
@@ -319,7 +366,20 @@ jobs:
           async function verifyAllScreensAndButtons() {
             for (const requiredFile of ALLOWED_FILES) {
               if (!fs.existsSync(requiredFile)) {
-                throw new Error(`Missing required modular file: ${requiredFile}`); } }  const html = fs.readFileSync('index.html', 'utf8'); if (!html.includes('</html>')) { throw new Error('Truncated index.html: missing closing </html> tag.'); }  JSON.parse(fs.readFileSync('data.json', 'utf8'));  const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]; scripts.forEach((m, idx) => { new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
+                throw new Error(`Missing required modular file: ${requiredFile}`);
+              }
+            }
+
+            const html = fs.readFileSync('index.html', 'utf8');
+            if (!html.includes('</html>')) {
+              throw new Error('Truncated index.html: missing closing </html> tag.');
+            }
+
+            JSON.parse(fs.readFileSync('data.json', 'utf8'));
+
+            const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
+            scripts.forEach((m, idx) => {
+              new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
 
             const appCode = fs.readFileSync('app.js', 'utf8');
@@ -332,9 +392,42 @@ jobs:
             try {
               const page = await browser.newPage();
               const errors = [];
-              page.on('pageerror', err => errors.push(`PageError: ${err.message}`)); page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
+              page.on('pageerror', err => errors.push(`PageError: ${err.message}`));
+              page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
               page.on('dialog', async dialog => {
-                errors.push(`Blocking dialog used: ${dialog.message()}`); await dialog.dismiss(); });  await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });  const missingHandlers = await page.evaluate(() => { const missing = []; document.querySelectorAll('[onclick]').forEach(el => { const code = el.getAttribute('onclick') \vert{}\vert{} ''; const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/); if (fnMatch && typeof window[fnMatch[1]] !== 'function') { missing.push(`Button "${el.innerText.trim()}" calls undefined function ${fnMatch[1]}()`); } }); return missing; }); if (missingHandlers.length > 0) { throw new Error('Broken onclick handlers: ' + missingHandlers.join(' \vert{} ')); }  // מעקב חכם אחר כפתורים שנלחצו (לפי מזהה ייחודי: תגית + id + מחלקה + טקסט + אינדקס) const clickedSignatures = new Set(); for (let step = 0; step < 15; step++) { const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible'); const count = await visibleButtons.count(); if (count === 0) break;  let targetBtn = null; for (let i = 0; i < count; i++) { const candidate = visibleButtons.nth(i); const sig = await candidate.evaluate((el, idx) => { return `${el.tagName}|${el.id}\vert{}${el.className}|${el.innerText.trim()}\vert{}${idx}`;
+                errors.push(`Blocking dialog used: ${dialog.message()}`);
+                await dialog.dismiss();
+              });
+
+              await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });
+
+              const missingHandlers = await page.evaluate(() => {
+                const missing = [];
+                document.querySelectorAll('[onclick]').forEach(el => {
+                  const code = el.getAttribute('onclick') || '';
+                  const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
+                  if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
+                    missing.push(`Button "${el.innerText.trim()}" calls undefined function ${fnMatch[1]}()`);
+                  }
+                });
+                return missing;
+              });
+              if (missingHandlers.length > 0) {
+                throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
+              }
+
+              // מעקב חכם אחר כפתורים שנלחצו (לפי מזהה ייחודי: תגית + id + מחלקה + טקסט + אינדקס)
+              const clickedSignatures = new Set();
+              for (let step = 0; step < 15; step++) {
+                const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible');
+                const count = await visibleButtons.count();
+                if (count === 0) break;
+
+                let targetBtn = null;
+                for (let i = 0; i < count; i++) {
+                  const candidate = visibleButtons.nth(i);
+                  const sig = await candidate.evaluate((el, idx) => {
+                    return `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`;
                   }, i);
 
                   if (!clickedSignatures.has(sig)) {
@@ -364,7 +457,25 @@ jobs:
                   const code = el.getAttribute('onclick') || '';
                   const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
                   if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
-                    missing.push(`Dynamic button "${el.innerText.trim()}" calls undefined ${fnMatch[1]}()`); } }); return missing; }); if (dynamicMissing.length > 0) { throw new Error(dynamicMissing.join(' \vert{} ')); } } finally { await browser.close(); server.close(); } }  let currentPrompt = basePrompt; let success = false;  for (let attempt = 1; attempt <= 3; attempt++) { console.log(`\n--- Attempt ${attempt} of 3 ---`);
+                    missing.push(`Dynamic button "${el.innerText.trim()}" calls undefined ${fnMatch[1]}()`);
+                  }
+                });
+                return missing;
+              });
+              if (dynamicMissing.length > 0) {
+                throw new Error(dynamicMissing.join(' | '));
+              }
+            } finally {
+              await browser.close();
+              server.close();
+            }
+          }
+
+          let currentPrompt = basePrompt;
+          let success = false;
+
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            console.log(`\n--- Attempt ${attempt} of 3 ---`);
             const filesMap = await generateFiles(currentPrompt);
 
             // אימות קבצים מורשים
@@ -377,7 +488,15 @@ jobs:
               }
               const targetPath = path.resolve(ROOT_DIR, normalizedPath);
               if (!targetPath.startsWith(ROOT_DIR)) {
-                throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`); } validExtracted[normalizedPath] = content; }  // הגנה מפני איבוד קבצים: // אם זהו פרויקט חדש לגמרי, המודל חייב להחזיר את כל 4 הקבצים (או לפחות להתחיל למלא אותם). // אם הפרויקט כבר קיים, נדרוס רק את הקבצים שהמודל החזיר ונשמור על הקיימים שלא השתנו. if (isNewProject) { const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]); if (missingInitial.length > 0 && Object.keys(validExtracted).length === 0) { console.error(`❌ Attempt ${attempt} omitted all required files for new project`);
+                throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`);
+              }
+              validExtracted[normalizedPath] = content;
+            }
+
+            if (isNewProject) {
+              const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]);
+              if (missingInitial.length > 0 && Object.keys(validExtracted).length === 0) {
+                console.error(`❌ Attempt ${attempt} omitted all required files for new project`);
                 if (attempt < 3) {
                   currentPrompt = `Your previous output did not include valid files.\nYou MUST output the 4 files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
                   continue;
@@ -414,25 +533,60 @@ jobs:
           EOF
 
           node agent.mjs
-          rm -f agent.mjs
+          rm -rf agent.mjs node_modules
 
           if [[ -n $(git status -s) ]]; then
             git add .
             git commit -m "feat: resolve issue #${ISSUE_NUMBER}"
             git push -f origin "$BRANCH"
 
-            # בדיקה אם PR כבר קיים עבור ה-Branch הזה כדי למנוע שגיאה בריצה חוזרת
-            if gh pr view "$BRANCH" >/dev/null 2>&1; then
-              PR_URL=$(gh pr view "$BRANCH" --json url -q .url)
-              gh issue comment "$ISSUE_NUMBER" --body "🔄 הקוד עודכן ונבדק מחדש בדפדפן. ה-Pull Request עודכן: ${PR_URL}"
-            else
-              PR_URL=$(gh pr create \
+            DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+
+            # יצירת PR אם לא קיים
+            if ! gh pr view "$BRANCH" >/dev/null 2>&1; then
+              gh pr create \
                 --title "AI Fix for #${ISSUE_NUMBER}: ${ISSUE_TITLE}" \
-                --body "Automated and full-flow browser-verified pull request generated by AI Coder Agent for issue #${ISSUE_NUMBER}." \
-                --base main \
-                --head "$BRANCH")
-              gh issue comment "$ISSUE_NUMBER" --body "✅ נוצר Pull Request מאומת עם בדיקות דפדפן: ${PR_URL}"
+                --body "Automated and browser-verified pull request for issue #${ISSUE_NUMBER}." \
+                --base "$DEFAULT_BRANCH" \
+                --head "$BRANCH"
             fi
+
+            # מיזוג אוטומטי ומחיקת ענף העבודה
+            gh pr merge "$BRANCH" --merge --delete-branch
+            git checkout "$DEFAULT_BRANCH"
+            git pull origin "$DEFAULT_BRANCH"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             gh issue comment "$ISSUE_NUMBER" --body "⚠️ הסוכן סיים לרוץ, אך לא נוצרו שינויים בקבצים."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Setup Pages
+        if: steps.run_agent.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload artifact
+        if: steps.run_agent.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: steps.run_agent.outputs.changed == 'true'
+        uses: actions/deploy-pages@v4
+
+      - name: Comment Live URL on Issue
+        if: steps.run_agent.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          LIVE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body "🚀 **האפליקציה מוכנה ובאוויר!**
+          הקוד עבר בדיקת דפדפן אוטומטית, מוזג לענף הראשי ונפרס ל-GitHub Pages.
+
+          🔗 **קישור חי למשחק:**
+          ${LIVE_URL}"

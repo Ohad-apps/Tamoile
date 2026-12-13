@@ -630,8 +630,5 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           LIVE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
-          gh issue comment "$ISSUE_NUMBER" --body "🚀 **האפליקציה מוכנה ובאוויר!**
-          הקוד עבר בדיקת דפדפן אוטומטית, מוזג לענף הראשי ונפרס ל-GitHub Pages.
-
-          🔗 **קישור חי למשחק:**
-          ${LIVE_URL}"
+          MSG=$(printf "🚀 **האפליקציה מוכנה ובאוויר!**\nהקוד עבר בדיקת דפדפן אוטומטית, מוזג לענף הראשי ונפרס ל-GitHub Pages.\n\n🔗 **קישור חי למשחק -**\n%s" "$LIVE_URL")
+          gh issue comment "$ISSUE_NUMBER" --body "$MSG"

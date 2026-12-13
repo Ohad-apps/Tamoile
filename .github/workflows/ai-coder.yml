@@ -185,12 +185,24 @@ jobs:
             }
             if (Object.keys(files).length > 0) return files;
 
-            // Strategy 2: Any header/line containing the filename followed by a fenced code block
+            // Strategy 2: Any header/line containing the filename followed by a closed fenced code block
             const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
             while ((match = namedBlockRegex.exec(cleaned)) !== null) {
               const fp = match[1].trim();
               const content = match[2].trim();
               if (content) files[fp] = content;
+            }
+
+            // Strategy 2.5: Recover truncated final named block if stream hit max_tokens before closing ```
+            const truncatedNamedRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]+)$/i;
+            const truncMatch = cleaned.match(truncatedNamedRegex);
+            if (truncMatch) {
+              const fp = truncMatch[1].trim();
+              const content = truncMatch[2].replace(/```\s*$/, "").trim();
+              if (content && !files[fp]) {
+                console.log(`⚠️ Recovered truncated block for ${fp} (${content.length} chars)`);
+                files[fp] = content;
+              }
             }
             if (Object.keys(files).length > 0) return files;
 
@@ -219,11 +231,7 @@ jobs:
               };
 
               try {
-                const response = await fetch(`${NVIDIA_BASE}/chat/completions`, {
-                  method: "POST",
-                  signal: controller.signal,
-                  headers: {
-                    "Authorization": `Bearer ${apiKey}`,
+                const response = await fetch(`${NVIDIA_BASE}/chat/completions`, { method: "POST", signal: controller.signal, headers: { "Authorization": `Bearer ${apiKey}`,
                     "Content-Type": "application/json"
                   },
                   body: JSON.stringify({
@@ -237,7 +245,7 @@ jobs:
 
                 if (!response.ok) {
                   clearTimeout(idleTimer);
-                  console.log(`🔴 Model ${model} HTTP ${response.status}, skipping...`);
+                  console.log(`🔴 Model ${model} HTTP${response.status}, skipping...`);
                   continue;
                 }
 
@@ -273,15 +281,7 @@ jobs:
                         fullThinking += delta.reasoning_content;
                         thinkingPrintBuffer += delta.reasoning_content;
                         if (thinkingPrintBuffer.includes("\n") || thinkingPrintBuffer.length >= 140) {
-                          console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
-                          thinkingPrintBuffer = "";
-                        }
-                      }
-
-                      if (delta.content) {
-                        if (!startedCoding) {
-                          if (thinkingPrintBuffer.trim()) {
-                            console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                          console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`); thinkingPrintBuffer = ""; } }  if (delta.content) { if (!startedCoding) { if (thinkingPrintBuffer.trim()) { console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
                             thinkingPrintBuffer = "";
                           }
                           console.log(`✍️ Model finished thinking and started writing code...`);
@@ -306,37 +306,11 @@ jobs:
 
                 if (combinedOutput.trim()) {
                   const parsed = extractFilesFromOutput(combinedOutput);
-                  console.log(`✅ Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`);
-                  return parsed;
-                } else {
-                  console.log(`🟡 Model ${model} closed stream with 0 characters, trying next...`);
+                  console.log(`✅ Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`); return parsed; } else { console.log(`🟡 Model ${model} closed stream with 0 characters, trying next...`);
                 }
               } catch (err) {
                 clearTimeout(idleTimer);
-                console.log(`🔴 Model ${model} failed: ${err.message}`);
-              }
-            }
-            throw new Error("No working model produced extractable files.");
-          }
-
-          function startLocalServer(port = 4173) {
-            const mime = {
-              '.html': 'text/html',
-              '.js': 'text/javascript',
-              '.mjs': 'text/javascript',
-              '.css': 'text/css',
-              '.json': 'application/json',
-              '.svg': 'image/svg+xml'
-            };
-            const server = http.createServer((req, res) => {
-              const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, '');
-              const safePath = path.resolve(ROOT_DIR, reqPath);
-              if (!safePath.startsWith(ROOT_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
-                res.writeHead(404);
-                return res.end('Not found');
-              }
-              const ext = path.extname(safePath);
-              res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
+                console.log(`🔴 Model ${model} failed: ${err.message}`); } } throw new Error("No working model produced extractable files."); }  function startLocalServer(port = 4173) { const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' }; const server = http.createServer((req, res) => { const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, ''); const safePath = path.resolve(ROOT_DIR, reqPath); if (!safePath.startsWith(ROOT_DIR) \vert{}\vert{} !fs.existsSync(safePath) \vert{}\vert{} fs.statSync(safePath).isDirectory()) { res.writeHead(404); return res.end('Not found'); } const ext = path.extname(safePath); res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
               fs.createReadStream(safePath).pipe(res);
             });
             return new Promise(resolve => server.listen(port, () => resolve(server)));
@@ -345,20 +319,7 @@ jobs:
           async function verifyAllScreensAndButtons() {
             for (const requiredFile of ALLOWED_FILES) {
               if (!fs.existsSync(requiredFile)) {
-                throw new Error(`Missing required modular file: ${requiredFile}`);
-              }
-            }
-
-            const html = fs.readFileSync('index.html', 'utf8');
-            if (!html.includes('</html>')) {
-              throw new Error('Truncated index.html: missing closing </html> tag.');
-            }
-
-            JSON.parse(fs.readFileSync('data.json', 'utf8'));
-
-            const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
-            scripts.forEach((m, idx) => {
-              new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
+                throw new Error(`Missing required modular file: ${requiredFile}`); } }  const html = fs.readFileSync('index.html', 'utf8'); if (!html.includes('</html>')) { throw new Error('Truncated index.html: missing closing </html> tag.'); }  JSON.parse(fs.readFileSync('data.json', 'utf8'));  const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]; scripts.forEach((m, idx) => { new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
 
             const appCode = fs.readFileSync('app.js', 'utf8');
@@ -371,42 +332,9 @@ jobs:
             try {
               const page = await browser.newPage();
               const errors = [];
-              page.on('pageerror', err => errors.push(`PageError: ${err.message}`));
-              page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
+              page.on('pageerror', err => errors.push(`PageError: ${err.message}`)); page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
               page.on('dialog', async dialog => {
-                errors.push(`Blocking dialog used: ${dialog.message()}`);
-                await dialog.dismiss();
-              });
-
-              await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });
-
-              const missingHandlers = await page.evaluate(() => {
-                const missing = [];
-                document.querySelectorAll('[onclick]').forEach(el => {
-                  const code = el.getAttribute('onclick') || '';
-                  const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
-                  if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
-                    missing.push(`Button "${el.innerText.trim()}" calls undefined function ${fnMatch[1]}()`);
-                  }
-                });
-                return missing;
-              });
-              if (missingHandlers.length > 0) {
-                throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
-              }
-
-              // מעקב חכם אחר כפתורים שנלחצו (לפי מזהה ייחודי: תגית + id + מחלקה + טקסט + אינדקס)
-              const clickedSignatures = new Set();
-              for (let step = 0; step < 15; step++) {
-                const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible');
-                const count = await visibleButtons.count();
-                if (count === 0) break;
-
-                let targetBtn = null;
-                for (let i = 0; i < count; i++) {
-                  const candidate = visibleButtons.nth(i);
-                  const sig = await candidate.evaluate((el, idx) => {
-                    return `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`;
+                errors.push(`Blocking dialog used: ${dialog.message()}`); await dialog.dismiss(); });  await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });  const missingHandlers = await page.evaluate(() => { const missing = []; document.querySelectorAll('[onclick]').forEach(el => { const code = el.getAttribute('onclick') \vert{}\vert{} ''; const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/); if (fnMatch && typeof window[fnMatch[1]] !== 'function') { missing.push(`Button "${el.innerText.trim()}" calls undefined function ${fnMatch[1]}()`); } }); return missing; }); if (missingHandlers.length > 0) { throw new Error('Broken onclick handlers: ' + missingHandlers.join(' \vert{} ')); }  // מעקב חכם אחר כפתורים שנלחצו (לפי מזהה ייחודי: תגית + id + מחלקה + טקסט + אינדקס) const clickedSignatures = new Set(); for (let step = 0; step < 15; step++) { const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible'); const count = await visibleButtons.count(); if (count === 0) break;  let targetBtn = null; for (let i = 0; i < count; i++) { const candidate = visibleButtons.nth(i); const sig = await candidate.evaluate((el, idx) => { return `${el.tagName}|${el.id}\vert{}${el.className}|${el.innerText.trim()}\vert{}${idx}`;
                   }, i);
 
                   if (!clickedSignatures.has(sig)) {
@@ -436,25 +364,7 @@ jobs:
                   const code = el.getAttribute('onclick') || '';
                   const fnMatch = code.match(/^([a-zA-Z0-9_$]+)\s*\(/);
                   if (fnMatch && typeof window[fnMatch[1]] !== 'function') {
-                    missing.push(`Dynamic button "${el.innerText.trim()}" calls undefined ${fnMatch[1]}()`);
-                  }
-                });
-                return missing;
-              });
-              if (dynamicMissing.length > 0) {
-                throw new Error(dynamicMissing.join(' | '));
-              }
-            } finally {
-              await browser.close();
-              server.close();
-            }
-          }
-
-          let currentPrompt = basePrompt;
-          let success = false;
-
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            console.log(`\n--- Attempt ${attempt} of 3 ---`);
+                    missing.push(`Dynamic button "${el.innerText.trim()}" calls undefined ${fnMatch[1]}()`); } }); return missing; }); if (dynamicMissing.length > 0) { throw new Error(dynamicMissing.join(' \vert{} ')); } } finally { await browser.close(); server.close(); } }  let currentPrompt = basePrompt; let success = false;  for (let attempt = 1; attempt <= 3; attempt++) { console.log(`\n--- Attempt ${attempt} of 3 ---`);
             const filesMap = await generateFiles(currentPrompt);
 
             // אימות קבצים מורשים
@@ -467,20 +377,9 @@ jobs:
               }
               const targetPath = path.resolve(ROOT_DIR, normalizedPath);
               if (!targetPath.startsWith(ROOT_DIR)) {
-                throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`);
-              }
-              validExtracted[normalizedPath] = content;
-            }
-
-            // הגנה מפני איבוד קבצים:
-            // אם זהו פרויקט חדש לגמרי, המודל חייב להחזיר את כל 4 הקבצים.
-            // אם הפרויקט כבר קיים, נדרוס רק את הקבצים שהמודל החזיר ונשמור על הקיימים שלא השתנו.
-            if (isNewProject) {
-              const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]);
-              if (missingInitial.length > 0) {
-                console.error(`❌ Attempt ${attempt} omitted required files for new project: ${missingInitial.join(', ')}`);
+                throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`); } validExtracted[normalizedPath] = content; }  // הגנה מפני איבוד קבצים: // אם זהו פרויקט חדש לגמרי, המודל חייב להחזיר את כל 4 הקבצים (או לפחות להתחיל למלא אותם). // אם הפרויקט כבר קיים, נדרוס רק את הקבצים שהמודל החזיר ונשמור על הקיימים שלא השתנו. if (isNewProject) { const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]); if (missingInitial.length > 0 && Object.keys(validExtracted).length === 0) { console.error(`❌ Attempt ${attempt} omitted all required files for new project`);
                 if (attempt < 3) {
-                  currentPrompt = `Your previous output was missing required files: ${missingInitial.join(', ')}.\nYou MUST output all 4 files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
+                  currentPrompt = `Your previous output did not include valid files.\nYou MUST output the 4 files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
                   continue;
                 }
               }
@@ -503,7 +402,7 @@ jobs:
                 const latestFiles = Object.entries(getRepoFiles())
                   .map(([f, c]) => `### ${f}\n\`\`\`\n${c}\n\`\`\``)
                   .join('\n\n');
-                currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files and output the updated files with their filenames and fenced code blocks.`;
+                currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output the updated files with their filenames and fenced code blocks.`;
               }
             }
           }

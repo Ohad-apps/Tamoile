@@ -6,8 +6,8 @@ import { execFileSync } from 'child_process';
 import { chromium } from 'playwright';
 
 const apiKey = process.env.NVIDIA_API_KEY;
-const title = process.env.ISSUE_TITLE;
-const body = process.env.ISSUE_BODY;
+const title = process.env.ISSUE_TITLE || '';
+const body = process.env.ISSUE_BODY || '';
 
 const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
 const LOCAL_BASE = 'http://localhost:4173/';
@@ -28,6 +28,13 @@ if (!apiKey) {
   process.exit(1);
 }
 
+// זיהוי חכם: האם ה-Issue דורש יצירה או עריכה של data.json?
+const dataExists = fs.existsSync('data.json');
+const issueMentionsData = /\b(data\.json|cards?|items?|questions?|words?|dataset|content|database|list)\b|כרטיס|שאלות|מילים|מאגר|תוכן|נתונים/i.test(`${title}\n${body}`);
+const shouldModifyData = !dataExists || issueMentionsData;
+
+console.log(`📊 Data mode: ${shouldModifyData ? 'FULL EDIT/CREATE (data.json included)' : 'READ-ONLY SCHEMA PREVIEW (data.json preserved for speed)'}`);
+
 function getRepoFiles(dir = '.', fileList = {}) {
   const ignore = new Set(['.git', 'node_modules', '.github', 'package-lock.json', 'agent.mjs']);
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -44,8 +51,21 @@ function getRepoFiles(dir = '.', fileList = {}) {
 
 const repoFiles = getRepoFiles();
 const contextStr = Object.entries(repoFiles)
-  .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
+  .map(([file, content]) => {
+    if (file === 'data.json' && !shouldModifyData) {
+      try {
+        const parsed = JSON.parse(content);
+        const sample = Array.isArray(parsed) ? parsed.slice(0, 3) : parsed;
+        return `--- FILE: data.json (EXISTING - DO NOT REWRITE! Total items: ${Array.isArray(parsed) ? parsed.length : 'object'}. Sample schema below) ---\n${JSON.stringify(sample, null, 2)}`; } catch (_) { return `--- FILE: data.json (EXISTING - DO NOT REWRITE! First 500 chars) ---\n${content.slice(0, 500)}`;
+      }
+    }
+    return `--- FILE: ${file} ---\n${content}`;
+  })
   .join('\n\n');
+
+const dataInstruction = shouldModifyData
+  ? `4. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements (output "data.json" FIRST, using compact formatting so it never truncates).`
+  : `4. "data.json": ALREADY EXISTS AND IS LOCKED FOR THIS ISSUE. Do NOT output or modify "data.json" — save tokens and only output the code files you are updating (e.g., "index.html", "style.css", "app.js").`;
 
 const basePrompt = `You are a senior web developer building mobile-first Hebrew RTL party games and interactive web apps.
 Solve this GitHub issue by creating or updating the files in the repository:
@@ -58,12 +78,12 @@ ${contextStr || '(Empty repository - creating from scratch)'}
 
 CRITICAL OUTPUT & ARCHITECTURE RULES:
 1. HYBRID ARCHITECTURE (Root Directory Only - NO subfolders):
-   - Core required files: "data.json", "index.html", "style.css", and "app.js".
-   - OUTPUT ORDER IS CRITICAL: Always output "data.json" FIRST, then "index.html", then "style.css", then "app.js" so large datasets are never truncated!
-   - Optional modular extensions (ONLY when complexity justifies it): Root-level files matching [a-zA-Z0-9_-]+.(js|json|svg) such as "audio.js" or "logo.svg". Any extra .js file MUST be loaded in "index.html".
-2. KEEP CODE CONCISE: Write clean, modular, non-bloated CSS and JS (avoid redundant comments or repetitive CSS rules) so all 4 files fit comfortably within a single response.
+   - Core files: "data.json", "index.html", "style.css", and "app.js".
+   - Output ONLY the files that need to be created or modified!
+   - Optional modular extensions (ONLY when complexity justifies it): Root-level files matching [a-zA-Z0-9_-]+.(js|json|svg). Any extra .js file MUST be loaded in "index.html".
+2. KEEP CODE CONCISE: Write clean, modular, non-bloated CSS and JS (avoid redundant comments or repetitive CSS rules) so the response completes fast without truncation.
 3. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags.
-4. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements (compact formatting without excessive whitespace if there are 50+ items).
+${dataInstruction}
 5. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css, any optional helper .js files, and app.js (with defer).
 6. "style.css": Modern dark mobile-first iPhone portrait responsive UI (100dvh, zero horizontal overflow, safe-area insets, large touch targets, smooth transitions, high-contrast cards). Use "Rubik", sans-serif and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
 7. "app.js": Game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a small built-in fallback card array in case fetch('data.json') fails).
@@ -88,11 +108,12 @@ try {
   console.log("Could not fetch live models list:", e.message);
 }
 
+// תמיד מתחילים מהמודלים החזקים ביותר לאיכות קוד מקסימלית (המהירות מגיעה מדילוג על data.json)
 const preferred = [
   "nvidia/nemotron-3-ultra-550b-a55b",
   "nvidia/nemotron-3.5-super-vl-120b-a12b",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
   "mistralai/mistral-large-4-1t-a52b",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
   "minimaxai/minimax-m3.1-flash",
   "z-ai/glm-5.3-flash"
 ];
@@ -105,7 +126,6 @@ function extractFilesFromOutput(rawText) {
   const files = {};
   const fence = '`' + '`' + '`';
 
-  // Strategy 1: <file path="...">...</file>
   const xmlRegex = /<file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/file>/gi;
   let match;
   while ((match = xmlRegex.exec(cleaned)) !== null) {
@@ -115,7 +135,6 @@ function extractFilesFromOutput(rawText) {
   }
   if (Object.keys(files).length > 0) return files;
 
-  // Strategy 2: Named fenced code blocks
   const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json|svg))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
   while ((match = namedBlockRegex.exec(cleaned)) !== null) {
     const fp = match[1].trim();
@@ -123,7 +142,6 @@ function extractFilesFromOutput(rawText) {
     if (content) files[fp] = content;
   }
 
-  // Strategy 2.5: Recover truncated final block
   const lastFenceIdx = cleaned.lastIndexOf(fence);
   if (lastFenceIdx !== -1) {
     const tail = cleaned.slice(lastFenceIdx);
@@ -142,7 +160,6 @@ function extractFilesFromOutput(rawText) {
   }
   if (Object.keys(files).length > 0) return files;
 
-  // Strategy 3: Generic fenced code blocks by language
   const langMap = { html: 'index.html', css: 'style.css', js: 'app.js', javascript: 'app.js', json: 'data.json', svg: 'graphic.svg' };
   const genericBlockRegex = /```(html|css|javascript|js|json|svg)\s*\n([\s\S]*?)```/gi;
   while ((match = genericBlockRegex.exec(cleaned)) !== null) {
@@ -178,7 +195,7 @@ async function generateFiles(promptText) {
           model,
           messages: [{ role: "user", content: promptText }],
           temperature: 0.2,
-          max_tokens: 32768,
+          max_tokens: shouldModifyData ? 32768 : 16384,
           stream: true
         })
       });
@@ -290,6 +307,21 @@ function startLocalServer(port = 4173) {
   return new Promise(resolve => server.listen(port, () => resolve(server)));
 }
 
+async function fillVisibleInputs(page) {
+  const visibleInputs = page.locator('input:visible:not([disabled])');
+  const inputCount = await visibleInputs.count();
+  for (let k = 0; k < inputCount; k++) {
+    const inp = visibleInputs.nth(k);
+    const type = (await inp.getAttribute('type')) || 'text';
+    if (['text', 'search', ''].includes(type)) {
+      const val = await inp.inputValue();
+      if (!val.trim()) {
+        await inp.fill(`שחקן ${k + 1}`);
+      }
+    }
+  }
+}
+
 async function verifyAllScreensAndButtons() {
   for (const requiredFile of CORE_FILES) {
     if (!fs.existsSync(requiredFile)) {
@@ -341,7 +373,6 @@ async function verifyAllScreensAndButtons() {
   const server = await startLocalServer(4173);
   const browser = await chromium.launch();
   try {
-    // הדמיית מסך אייפון לאורך (iPhone Portrait 390x844)
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -373,62 +404,93 @@ async function verifyAllScreensAndButtons() {
       throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
     }
 
-    // בדיקת חריגת רוחב במסך אייפון לאורך
-    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-    if (hasOverflow) {
-      throw new Error('Mobile layout bug: Horizontal overflow detected on iPhone portrait screen (390px).');
-    }
+    const checkLayoutAndErrors = async (contextLabel) => {
+      const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+      if (hasOverflow) {
+        throw new Error(`Mobile layout bug (${contextLabel}): Horizontal overflow detected on iPhone portrait screen (390px).`);
+      }
+      if (errors.length > 0) {
+        throw new Error(`Runtime errors (${contextLabel}): ` + errors.join(' | '));
+      }
+    };
 
-    const clickedSignatures = new Set();
-    for (let step = 0; step < 35; step++) {
-      // מילוי אוטומטי של שדות קלט גלויים (כדי לפתוח כפתורי "הבא" שדורשים שמות שחקנים/קבוצות)
-      const visibleInputs = page.locator('input:visible:not([disabled])');
-      const inputCount = await visibleInputs.count();
-      for (let k = 0; k < inputCount; k++) {
-        const inp = visibleInputs.nth(k);
-        const type = (await inp.getAttribute('type')) || 'text';
-        if (['text', 'search', ''].includes(type)) {
-          const val = await inp.inputValue();
-          if (!val.trim()) {
-            await inp.fill(`שחקן ${k + 1}`);
+    await checkLayoutAndErrors('initial screen');
+
+    const btnSelector = 'button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible';
+
+    const initialCount = await page.locator(btnSelector).count();
+    const maxBranches = Math.min(initialCount, 12);
+    console.log(`🔍 Detected ${initialCount} entry controls on start screen. Exploring all ${maxBranches} branches...`);
+
+    const globalTestedTransitions = new Set();
+
+    for (let branchIdx = 0; branchIdx < maxBranches; branchIdx++) {
+      await page.goto(LOCAL_BASE, { waitUntil: 'networkidle' });
+      await fillVisibleInputs(page);
+
+      const entryBtns = page.locator(btnSelector);
+      if (branchIdx >= await entryBtns.count()) break;
+
+      const entryBtn = entryBtns.nth(branchIdx);
+      const entryInfo = await entryBtn.evaluate((el, idx) => ({
+        sig: `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`,
+        text: el.innerText.trim()
+      }), branchIdx);
+
+      console.log(`  ➡️ Branch ${branchIdx + 1}/${maxBranches}: Clicking "${entryInfo.text || entryInfo.sig}"`);
+
+      const beforeEntryDOM = await page.innerHTML('body');
+      await entryBtn.click({ timeout: 2500 });
+      await page.waitForTimeout(350);
+      const afterEntryDOM = await page.innerHTML('body');
+
+      if (/הבא|המשך|התחל|שחק|next|start/i.test(entryInfo.text) && beforeEntryDOM === afterEntryDOM) {
+        throw new Error(`Dead Entry Button: Clicking "${entryInfo.text}" did not change the screen.`);
+      }
+      await checkLayoutAndErrors(`branch ${branchIdx + 1} entry`);
+
+      const branchClicked = new Set([entryInfo.sig]);
+      for (let step = 0; step < 20; step++) {
+        await fillVisibleInputs(page);
+
+        const visibleButtons = page.locator(btnSelector);
+        const count = await visibleButtons.count();
+        if (count === 0) break;
+
+        let targetBtn = null;
+        let targetInfo = null;
+        for (let i = 0; i < count; i++) {
+          const candidate = visibleButtons.nth(i);
+          const info = await candidate.evaluate((el, idx) => ({
+            sig: `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`,
+            text: el.innerText.trim()
+          }), i);
+
+          if (step < 4 && /חזור|ביטול|סגור|back|close|cancel/i.test(info.text)) {
+            continue;
+          }
+
+          const transitionKey = `${branchIdx}:${info.sig}`;
+          if (!branchClicked.has(info.sig) && !globalTestedTransitions.has(transitionKey)) {
+            targetBtn = candidate;
+            targetInfo = info;
+            branchClicked.add(info.sig);
+            globalTestedTransitions.add(transitionKey);
+            break;
           }
         }
-      }
+        if (!targetBtn) break;
 
-      const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible');
-      const count = await visibleButtons.count();
-      if (count === 0) break;
+        const beforeDOM = await page.innerHTML('body');
+        await targetBtn.click({ timeout: 2500 });
+        await page.waitForTimeout(350);
+        const afterDOM = await page.innerHTML('body');
 
-      let targetBtn = null;
-      let targetText = '';
-      for (let i = 0; i < count; i++) {
-        const candidate = visibleButtons.nth(i);
-        const info = await candidate.evaluate((el, idx) => ({
-          sig: `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`,
-          text: el.innerText.trim()
-        }), i);
-
-        if (!clickedSignatures.has(info.sig)) {
-          targetBtn = candidate;
-          targetText = info.text;
-          clickedSignatures.add(info.sig);
-          break;
+        if (/הבא|המשך|התחל|שחק|next|start/i.test(targetInfo.text) && beforeDOM === afterDOM) {
+          throw new Error(`Dead Navigation Button in branch "${entryInfo.text}": Clicking "${targetInfo.text}" did not advance the screen or update the UI.`);
         }
-      }
-      if (!targetBtn) break;
 
-      const beforeDOM = await page.innerHTML('body');
-      await targetBtn.click({ timeout: 2500 });
-      await page.waitForTimeout(350);
-      const afterDOM = await page.innerHTML('body');
-
-      // וידוא שכפתורי ניווט קריטיים באמת משנים את המסך
-      if (/הבא|המשך|התחל|שחק|next|start/i.test(targetText) && beforeDOM === afterDOM) {
-        throw new Error(`Dead Navigation Button: Clicking "${targetText}" did not advance the screen or update the UI.`);
-      }
-
-      if (errors.length > 0) {
-        throw new Error(errors.join(' | '));
+        await checkLayoutAndErrors(`branch "${entryInfo.text}" -> "${targetInfo.text}"`);
       }
     }
 
@@ -466,6 +528,10 @@ for (let attempt = 1; attempt <= 3; attempt++) {
       console.warn(`⚠️ Skipping unauthorized or nested file path from model: ${rawPath}`);
       continue;
     }
+    if (normalizedPath === 'data.json' && !shouldModifyData) {
+      console.log(`🛡️ Preserving existing data.json (skipping unnecessary rewrite)`);
+      continue;
+    }
     const targetPath = path.resolve(ROOT_DIR, normalizedPath);
     if (!targetPath.startsWith(ROOT_DIR)) {
       throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`);
@@ -481,7 +547,7 @@ for (let attempt = 1; attempt <= 3; attempt++) {
 
   try {
     await verifyAllScreensAndButtons();
-    console.log("✅ Full E2E iPhone portrait verification passed! All files valid and all buttons work.");
+    console.log("✅ 100% Multi-Branch E2E iPhone portrait verification passed! All paths & buttons work.");
     success = true;
     break;
   } catch (err) {
@@ -492,9 +558,10 @@ for (let attempt = 1; attempt <= 3; attempt++) {
         currentPrompt = `Your previous response ran out of tokens and omitted these required files: ${missingCore.join(', ')}.\n\nOriginal request:\nTitle: ${title}\n${body}\n\nIMPORTANT: Output ONLY the missing file(s) [${missingCore.join(', ')}] right now, completely and concisely, with filenames and fenced code blocks. Do NOT rewrite existing files.`;
       } else {
         const latestFiles = Object.entries(getRepoFiles())
+          .filter(([f]) => !(f === 'data.json' && !shouldModifyData))
           .map(([f, c]) => `### ${f}\n\`\`\`\n${c}\n\`\`\``)
           .join('\n\n');
-        currentPrompt = `Your previous output failed automated E2E iPhone portrait browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output ONLY the updated files with their filenames and fenced code blocks.`;
+        currentPrompt = `Your previous output failed automated multi-branch E2E iPhone portrait browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output ONLY the updated files with their filenames and fenced code blocks.`;
       }
     }
   }

@@ -145,52 +145,6 @@ jobs:
           const candidateModels = [...new Set([...preferred, ...liveModels])].slice(0, 8);
           console.log("Candidate models:", candidateModels.join(", "));
 
-          async function pingModels(models) {
-            const alive = [];
-            for (const model of models) {
-              const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 12000);
-              const start = Date.now();
-              try {
-                const res = await fetch(`${NVIDIA_BASE}/chat/completions`, {
-                  method: "POST",
-                  signal: controller.signal,
-                  headers: {
-                    "Authorization": `Bearer ${apiKey}`,
-                    "Content-Type": "application/json"
-                  },
-                  body: JSON.stringify({
-                    model,
-                    messages: [{ role: "user", content: "Reply with one word: OK" }],
-                    max_tokens: 16,
-                    stream: false
-                  })
-                });
-                clearTimeout(timeout);
-                if (res.ok) {
-                  const data = await res.json();
-                  const msg = data.choices?.[0]?.message || {};
-                  if ((msg.content || msg.reasoning_content || "").trim()) {
-                    console.log(`🟢 ALIVE (${Date.now() - start}ms): ${model}`);
-                    alive.push(model);
-                    if (alive.length >= 3) break;
-                  } else {
-                    console.log(`🟡 EMPTY PING: ${model}`);
-                  }
-                } else {
-                  console.log(`🔴 HTTP ${res.status}: ${model}`);
-                }
-              } catch (err) {
-                clearTimeout(timeout);
-                console.log(`🔴 TIMEOUT/ERR (${model}): ${err.message}`);
-              }
-            }
-            return alive.length > 0 ? alive : models;
-          }
-
-          const activeModels = await pingModels(candidateModels);
-          console.log("Selected active models for generation:", activeModels.join(", "));
-
           function extractFilesFromOutput(rawText) {
             const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
             const files = {};
@@ -226,10 +180,15 @@ jobs:
           }
 
           async function generateFiles(promptText) {
-            for (const model of activeModels) {
-              console.log(`Generating with verified model: ${model}...`);
+            for (const model of candidateModels) {
+              console.log(`\n🚀 Trying model (Live Stream): ${model}...`);
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 240000);
+              // Idle timeout: resets every time a token arrives! Only aborts if stalled for 45s.
+              let idleTimer = setTimeout(() => controller.abort(new Error("Stalled for 45s")), 45000);
+              const resetIdleTimer = () => {
+                clearTimeout(idleTimer);
+                idleTimer = setTimeout(() => controller.abort(new Error("Stalled for 45s")), 45000);
+              };
 
               try {
                 const response = await fetch(`${NVIDIA_BASE}/chat/completions`, {
@@ -244,37 +203,89 @@ jobs:
                     messages: [{ role: "user", content: promptText }],
                     temperature: 0.2,
                     max_tokens: 16384,
-                    stream: false
+                    stream: true
                   })
                 });
 
-                clearTimeout(timeout);
                 if (!response.ok) {
-                  console.log(`Model ${model} HTTP ${response.status}, skipping...`);
+                  clearTimeout(idleTimer);
+                  console.log(`🔴 Model ${model} HTTP ${response.status}, skipping...`);
                   continue;
                 }
 
-                const data = await response.json();
-                const msg = data.choices?.[0]?.message || {};
-                const thinking = msg.reasoning_content || "";
-                const answer = msg.content || "";
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let sseBuffer = "";
+                let fullThinking = "";
+                let fullContent = "";
+                let thinkingPrintBuffer = "";
+                let startedCoding = false;
+                let charCount = 0;
 
-                if (thinking) {
-                  console.log(`🧠 Model thinking preview: ${thinking.slice(0, 220).replace(/\n/g, ' ')}...`);
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  resetIdleTimer();
+
+                  sseBuffer += decoder.decode(value, { stream: true });
+                  const lines = sseBuffer.split("\n");
+                  sseBuffer = lines.pop() || "";
+
+                  for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed.startsWith("data:")) continue;
+                    const payload = trimmed.slice(5).trim();
+                    if (payload === "[DONE]") continue;
+
+                    try {
+                      const json = JSON.parse(payload);
+                      const delta = json.choices?.[0]?.delta || {};
+
+                      if (delta.reasoning_content) {
+                        fullThinking += delta.reasoning_content;
+                        thinkingPrintBuffer += delta.reasoning_content;
+                        if (thinkingPrintBuffer.includes("\n") || thinkingPrintBuffer.length >= 140) {
+                          console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                          thinkingPrintBuffer = "";
+                        }
+                      }
+
+                      if (delta.content) {
+                        if (!startedCoding) {
+                          if (thinkingPrintBuffer.trim()) {
+                            console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                            thinkingPrintBuffer = "";
+                          }
+                          console.log(`✍️ Model finished thinking and started writing code...`);
+                          startedCoding = true;
+                        }
+                        fullContent += delta.content;
+                        charCount += delta.content.length;
+                        if (charCount % 3000 < delta.content.length) {
+                          console.log(`   ...generated ${charCount} chars of code so far`);
+                        }
+                      }
+                    } catch (_) {}
+                  }
                 }
 
-                const combinedOutput = answer.trim() ? answer : thinking;
+                clearTimeout(idleTimer);
+                if (thinkingPrintBuffer.trim()) {
+                  console.log(`💭 ${thinkingPrintBuffer.replace(/\n+/g, " ").trim()}`);
+                }
+
+                const combinedOutput = fullContent.trim() ? fullContent : fullThinking;
 
                 if (combinedOutput.trim()) {
                   const parsed = extractFilesFromOutput(combinedOutput);
-                  console.log(`Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`);
+                  console.log(`✅ Extracted files [${Object.keys(parsed).join(', ')}] from: ${model}`);
                   return parsed;
                 } else {
-                  console.log(`Model ${model} returned empty content, trying next...`);
+                  console.log(`🟡 Model ${model} closed stream with 0 characters, trying next...`);
                 }
               } catch (err) {
-                clearTimeout(timeout);
-                console.log(`Model ${model} failed: ${err.message}`);
+                clearTimeout(idleTimer);
+                console.log(`🔴 Model ${model} failed: ${err.message}`);
               }
             }
             throw new Error("No working model produced extractable files.");

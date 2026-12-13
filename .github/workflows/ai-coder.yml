@@ -112,7 +112,7 @@ jobs:
           3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), linking style.css and app.js (with defer).
           4. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards).
           5. "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a built-in fallback card array).
-          6. "data.json": Valid JSON array of 60 rich Hebrew game cards/items.
+          6. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements.
           7. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
           8. Never leave unescaped single quotes (') or double quotes (") inside Hebrew words (write ציפס instead of צ'יפס, גינס instead of ג'ינס).
           9. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
@@ -134,11 +134,12 @@ jobs:
           }
 
           const preferred = [
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
             "mistralai/mistral-large-4-1t-a52b",
             "minimaxai/minimax-m3.1-flash",
-            "z-ai/glm-5.3-flash",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+            "z-ai/glm-5.3-flash"
           ];
 
           const candidateModels = [...new Set([...preferred, ...liveModels])].slice(0, 8);
@@ -185,7 +186,7 @@ jobs:
             for (const model of candidateModels) {
               console.log(`Trying model: ${model}...`);
               const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), 75000);
+              const timeout = setTimeout(() => controller.abort(), 240000);
 
               try {
                 const response = await fetch(`${NVIDIA_BASE}/chat/completions`, {

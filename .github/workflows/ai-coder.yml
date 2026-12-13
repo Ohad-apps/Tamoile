@@ -4,9 +4,19 @@ on:
   issues:
     types: [labeled]
 
+# מניעת התנגשויות: אם הריצה מופעלת מחדש על אותו Issue, הריצה הקודמת מבוטלת אוטומטית
+concurrency:
+  group: ai-coder-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
 jobs:
   code:
-    if: contains(github.event.issue.labels.*.name, 'ai-code')
+    # אבטחה: הרצה רק אם התווית היא ai-code ומי שהדביק אותה הוא בעל הריפו או שותף מורשה
+    if: >-
+      contains(github.event.issue.labels.*.name, 'ai-code') &&
+      (github.event.sender.id == github.event.repository.owner.id ||
+       github.event.issue.author_association == 'OWNER' ||
+       github.event.issue.author_association == 'COLLABORATOR')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -24,10 +34,21 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Playwright for Full E2E Verification
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium
+
+      - name: Install Playwright
         run: |
           npm install --no-save playwright
-          npx playwright install chromium --with-deps
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install chromium --with-deps
+          else
+            npx playwright install-deps chromium
+          fi
 
       - name: Run Self-Healing AI Agent on Issue
         env:
@@ -55,6 +76,10 @@ jobs:
 
           const NVIDIA_BASE = 'https://' + 'integrate.api.nvidia.com/v1';
           const LOCAL_BASE = 'http://' + 'localhost:4173/';
+          const ROOT_DIR = process.cwd();
+
+          // רשימת קבצים מותרים לכתיבה בשורש הפרויקט (הגנה מפני Path Traversal ודריסת קבצים)
+          const ALLOWED_FILES = new Set(['index.html', 'style.css', 'app.js', 'data.json']);
 
           if (!apiKey) {
             console.error("Missing NVIDIA_API_KEY secret!");
@@ -76,6 +101,7 @@ jobs:
           }
 
           const repoFiles = getRepoFiles();
+          const isNewProject = Object.keys(repoFiles).length === 0;
           const contextStr = Object.entries(repoFiles)
             .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
             .join('\n\n');
@@ -87,10 +113,10 @@ jobs:
           ${body}
 
           Current repository files:
-          ${contextStr}
+          ${contextStr || '(Empty repository - creating from scratch)'}
 
           CRITICAL OUTPUT & ARCHITECTURE RULES:
-          1. Organize the app cleanly into 4 files: "index.html", "style.css", "app.js", and "data.json".
+          1. Organize the app cleanly into 4 files in the root directory: "index.html", "style.css", "app.js", and "data.json".
           2. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags. Example:
           ### index.html
           \`\`\`html
@@ -160,7 +186,7 @@ jobs:
             if (Object.keys(files).length > 0) return files;
 
             // Strategy 2: Any header/line containing the filename followed by a fenced code block
-            const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_.-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
+            const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
             while ((match = namedBlockRegex.exec(cleaned)) !== null) {
               const fp = match[1].trim();
               const content = match[2].trim();
@@ -304,39 +330,40 @@ jobs:
             };
             const server = http.createServer((req, res) => {
               const reqPath = req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\//, '');
-              if (!fs.existsSync(reqPath) || fs.statSync(reqPath).isDirectory()) {
+              const safePath = path.resolve(ROOT_DIR, reqPath);
+              if (!safePath.startsWith(ROOT_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
                 res.writeHead(404);
                 return res.end('Not found');
               }
-              const ext = path.extname(reqPath);
+              const ext = path.extname(safePath);
               res.writeHead(200, { 'Content-Type': `${mime[ext] || 'text/plain'}; charset=utf-8` });
-              fs.createReadStream(reqPath).pipe(res);
+              fs.createReadStream(safePath).pipe(res);
             });
             return new Promise(resolve => server.listen(port, () => resolve(server)));
           }
 
           async function verifyAllScreensAndButtons() {
-            if (!fs.existsSync('index.html')) {
-              throw new Error('Missing index.html');
+            for (const requiredFile of ALLOWED_FILES) {
+              if (!fs.existsSync(requiredFile)) {
+                throw new Error(`Missing required modular file: ${requiredFile}`);
+              }
             }
+
             const html = fs.readFileSync('index.html', 'utf8');
             if (!html.includes('</html>')) {
               throw new Error('Truncated index.html: missing closing </html> tag.');
             }
 
-            if (fs.existsSync('data.json')) {
-              JSON.parse(fs.readFileSync('data.json', 'utf8'));
-            }
+            JSON.parse(fs.readFileSync('data.json', 'utf8'));
 
             const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
             scripts.forEach((m, idx) => {
               new vm.Script(m[1], { filename: `inline-script-${idx}.js` });
             });
-            if (fs.existsSync('app.js')) {
-              const appCode = fs.readFileSync('app.js', 'utf8');
-              if (!/\b(import|export)\b/.test(appCode)) {
-                new vm.Script(appCode, { filename: 'app.js' });
-              }
+
+            const appCode = fs.readFileSync('app.js', 'utf8');
+            if (!/\b(import|export)\b/.test(appCode)) {
+              new vm.Script(appCode, { filename: 'app.js' });
             }
 
             const server = await startLocalServer(4173);
@@ -368,23 +395,27 @@ jobs:
                 throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
               }
 
-              const clickedTexts = new Set();
-              for (let step = 0; step < 12; step++) {
-                const visibleButtons = page.locator('button:visible, [role="button"]:visible, .mode-card:visible');
+              // מעקב חכם אחר כפתורים שנלחצו (לפי מזהה ייחודי: תגית + id + מחלקה + טקסט + אינדקס)
+              const clickedSignatures = new Set();
+              for (let step = 0; step < 15; step++) {
+                const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible');
                 const count = await visibleButtons.count();
                 if (count === 0) break;
 
                 let targetBtn = null;
                 for (let i = 0; i < count; i++) {
                   const candidate = visibleButtons.nth(i);
-                  const label = (await candidate.innerText()).trim() || `btn-${i}`;
-                  if (!clickedTexts.has(label)) {
+                  const sig = await candidate.evaluate((el, idx) => {
+                    return `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`;
+                  }, i);
+
+                  if (!clickedSignatures.has(sig)) {
                     targetBtn = candidate;
-                    clickedTexts.add(label);
+                    clickedSignatures.add(sig);
                     break;
                   }
                 }
-                if (!targetBtn) targetBtn = visibleButtons.first();
+                if (!targetBtn) break;
 
                 const beforeDOM = await page.innerHTML('body');
                 await targetBtn.click({ timeout: 2500 });
@@ -426,10 +457,39 @@ jobs:
             console.log(`\n--- Attempt ${attempt} of 3 ---`);
             const filesMap = await generateFiles(currentPrompt);
 
-            for (const [filePath, content] of Object.entries(filesMap)) {
-              fs.mkdirSync(path.dirname(filePath), { recursive: true });
-              fs.writeFileSync(filePath, content, 'utf8');
-              console.log(`Wrote ${filePath} (${content.length} bytes)`);
+            // אימות קבצים מורשים
+            const validExtracted = {};
+            for (const [rawPath, content] of Object.entries(filesMap)) {
+              const normalizedPath = rawPath.replace(/^\.\/+/, '').trim();
+              if (!ALLOWED_FILES.has(normalizedPath)) {
+                console.warn(`⚠️ Skipping unauthorized or nested file path from model: ${rawPath}`);
+                continue;
+              }
+              const targetPath = path.resolve(ROOT_DIR, normalizedPath);
+              if (!targetPath.startsWith(ROOT_DIR)) {
+                throw new Error(`Security violation: Path traversal attempt detected (${rawPath})`);
+              }
+              validExtracted[normalizedPath] = content;
+            }
+
+            // הגנה מפני איבוד קבצים:
+            // אם זהו פרויקט חדש לגמרי, המודל חייב להחזיר את כל 4 הקבצים.
+            // אם הפרויקט כבר קיים, נדרוס רק את הקבצים שהמודל החזיר ונשמור על הקיימים שלא השתנו.
+            if (isNewProject) {
+              const missingInitial = [...ALLOWED_FILES].filter(f => !validExtracted[f]);
+              if (missingInitial.length > 0) {
+                console.error(`❌ Attempt ${attempt} omitted required files for new project: ${missingInitial.join(', ')}`);
+                if (attempt < 3) {
+                  currentPrompt = `Your previous output was missing required files: ${missingInitial.join(', ')}.\nYou MUST output all 4 files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
+                  continue;
+                }
+              }
+            }
+
+            for (const [fileName, content] of Object.entries(validExtracted)) {
+              const targetPath = path.resolve(ROOT_DIR, fileName);
+              fs.writeFileSync(targetPath, content, 'utf8');
+              console.log(`Wrote ${fileName} (${content.length} bytes)`);
             }
 
             try {
@@ -461,7 +521,19 @@ jobs:
             git add .
             git commit -m "feat: resolve issue #${ISSUE_NUMBER}"
             git push -f origin "$BRANCH"
-            gh pr create --title "AI Fix for #${ISSUE_NUMBER}: ${ISSUE_TITLE}" --body "Automated and full-flow browser-verified pull request generated by AI Coder Agent for issue #${ISSUE_NUMBER}." --base main --head "$BRANCH" || true
+
+            # בדיקה אם PR כבר קיים עבור ה-Branch הזה כדי למנוע שגיאה בריצה חוזרת
+            if gh pr view "$BRANCH" >/dev/null 2>&1; then
+              PR_URL=$(gh pr view "$BRANCH" --json url -q .url)
+              gh issue comment "$ISSUE_NUMBER" --body "🔄 הקוד עודכן ונבדק מחדש בדפדפן. ה-Pull Request עודכן: ${PR_URL}"
+            else
+              PR_URL=$(gh pr create \
+                --title "AI Fix for #${ISSUE_NUMBER}: ${ISSUE_TITLE}" \
+                --body "Automated and full-flow browser-verified pull request generated by AI Coder Agent for issue #${ISSUE_NUMBER}." \
+                --base main \
+                --head "$BRANCH")
+              gh issue comment "$ISSUE_NUMBER" --body "✅ נוצר Pull Request מאומת עם בדיקות דפדפן: ${PR_URL}"
+            fi
           else
-            gh issue comment "$ISSUE_NUMBER" --body "The AI agent ran, but no file changes were generated."
+            gh issue comment "$ISSUE_NUMBER" --body "⚠️ הסוכן סיים לרוץ, אך לא נוצרו שינויים בקבצים."
           fi

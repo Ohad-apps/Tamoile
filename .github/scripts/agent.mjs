@@ -43,7 +43,6 @@ function getRepoFiles(dir = '.', fileList = {}) {
 }
 
 const repoFiles = getRepoFiles();
-const isNewProject = Object.keys(repoFiles).length === 0;
 const contextStr = Object.entries(repoFiles)
   .map(([file, content]) => `--- FILE: ${file} ---\n${content}`)
   .join('\n\n');
@@ -66,7 +65,7 @@ CRITICAL OUTPUT & ARCHITECTURE RULES:
 3. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags.
 4. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements (compact formatting without excessive whitespace if there are 50+ items).
 5. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css, any optional helper .js files, and app.js (with defer).
-6. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards). Use "Rubik", sans-serif and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
+6. "style.css": Modern dark mobile-first iPhone portrait responsive UI (100dvh, zero horizontal overflow, safe-area insets, large touch targets, smooth transitions, high-contrast cards). Use "Rubik", sans-serif and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
 7. "app.js": Game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a small built-in fallback card array in case fetch('data.json') fails).
 8. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
 9. HEBREW PUNCTUATION & STRING SAFETY (CRITICAL): Write natural Hebrew (e.g., צ'יפס, ג'ינס, צה"ל, בע"מ).
@@ -342,7 +341,13 @@ async function verifyAllScreensAndButtons() {
   const server = await startLocalServer(4173);
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage();
+    // הדמיית מסך אייפון לאורך (iPhone Portrait 390x844)
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true
+    });
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', err => errors.push(`PageError: ${err.message}`));
     page.on('requestfailed', req => errors.push(`FailedRequest: ${req.url()}`));
@@ -368,22 +373,45 @@ async function verifyAllScreensAndButtons() {
       throw new Error('Broken onclick handlers: ' + missingHandlers.join(' | '));
     }
 
+    // בדיקת חריגת רוחב במסך אייפון לאורך
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    if (hasOverflow) {
+      throw new Error('Mobile layout bug: Horizontal overflow detected on iPhone portrait screen (390px).');
+    }
+
     const clickedSignatures = new Set();
-    for (let step = 0; step < 15; step++) {
+    for (let step = 0; step < 35; step++) {
+      // מילוי אוטומטי של שדות קלט גלויים (כדי לפתוח כפתורי "הבא" שדורשים שמות שחקנים/קבוצות)
+      const visibleInputs = page.locator('input:visible:not([disabled])');
+      const inputCount = await visibleInputs.count();
+      for (let k = 0; k < inputCount; k++) {
+        const inp = visibleInputs.nth(k);
+        const type = (await inp.getAttribute('type')) || 'text';
+        if (['text', 'search', ''].includes(type)) {
+          const val = await inp.inputValue();
+          if (!val.trim()) {
+            await inp.fill(`שחקן ${k + 1}`);
+          }
+        }
+      }
+
       const visibleButtons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"]), .mode-card:visible');
       const count = await visibleButtons.count();
       if (count === 0) break;
 
       let targetBtn = null;
+      let targetText = '';
       for (let i = 0; i < count; i++) {
         const candidate = visibleButtons.nth(i);
-        const sig = await candidate.evaluate((el, idx) => {
-          return `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`;
-        }, i);
+        const info = await candidate.evaluate((el, idx) => ({
+          sig: `${el.tagName}|${el.id}|${el.className}|${el.innerText.trim()}|${idx}`,
+          text: el.innerText.trim()
+        }), i);
 
-        if (!clickedSignatures.has(sig)) {
+        if (!clickedSignatures.has(info.sig)) {
           targetBtn = candidate;
-          clickedSignatures.add(sig);
+          targetText = info.text;
+          clickedSignatures.add(info.sig);
           break;
         }
       }
@@ -394,9 +422,11 @@ async function verifyAllScreensAndButtons() {
       await page.waitForTimeout(350);
       const afterDOM = await page.innerHTML('body');
 
-      if (step === 0 && beforeDOM === afterDOM) {
-        throw new Error('Dead Start Button: Clicking the first button did not change the screen.');
+      // וידוא שכפתורי ניווט קריטיים באמת משנים את המסך
+      if (/הבא|המשך|התחל|שחק|next|start/i.test(targetText) && beforeDOM === afterDOM) {
+        throw new Error(`Dead Navigation Button: Clicking "${targetText}" did not advance the screen or update the UI.`);
       }
+
       if (errors.length > 0) {
         throw new Error(errors.join(' | '));
       }
@@ -451,7 +481,7 @@ for (let attempt = 1; attempt <= 3; attempt++) {
 
   try {
     await verifyAllScreensAndButtons();
-    console.log("✅ Full E2E verification passed! All core & modular files valid and all buttons work.");
+    console.log("✅ Full E2E iPhone portrait verification passed! All files valid and all buttons work.");
     success = true;
     break;
   } catch (err) {
@@ -464,7 +494,7 @@ for (let attempt = 1; attempt <= 3; attempt++) {
         const latestFiles = Object.entries(getRepoFiles())
           .map(([f, c]) => `### ${f}\n\`\`\`\n${c}\n\`\`\``)
           .join('\n\n');
-        currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output ONLY the updated files with their filenames and fenced code blocks.`;
+        currentPrompt = `Your previous output failed automated E2E iPhone portrait browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output ONLY the updated files with their filenames and fenced code blocks.`;
       }
     }
   }

@@ -21,7 +21,8 @@
     currentCard: null,
     muted: false,
     audioCtx: null,
-    rafId: null
+    rafId: null,
+    turnScore: 0
   };
 
   // ============================================
@@ -44,7 +45,7 @@
     els.btnCloseRules = document.getElementById('btn-close-rules');
 
     // Mode
-    els.modeCards = document.querySelectorAll('.mode-card');
+    els.modeCards = document.querySelectorAll('.mode-options .mode-card');
     els.btnModeNext = document.getElementById('btn-mode-next');
     els.btnBackWelcome = document.getElementById('btn-back-welcome');
 
@@ -111,10 +112,15 @@
   // ============================================
   function getAudioCtx() {
     if (!state.audioCtx) {
-      state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      } catch (e) {
+        console.warn('Web Audio API not supported:', e);
+        return null;
+      }
     }
-    if (state.audioCtx.state === 'suspended') {
-      state.audioCtx.resume();
+    if (state.audioCtx && state.audioCtx.state === 'suspended') {
+      state.audioCtx.resume().catch(() => {});
     }
     return state.audioCtx;
   }
@@ -122,6 +128,7 @@
   function playTone(frequency, duration, type = 'sine', volume = 0.1, startTime = 0) {
     if (state.muted) return;
     const ctx = getAudioCtx();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
@@ -215,7 +222,6 @@
     const offset = RING_CIRCUMFERENCE * (1 - progress);
     els.timerCircle.style.strokeDashoffset = offset;
 
-    // Color transitions
     els.timerCircle.classList.remove('warn', 'danger');
     els.timerText.classList.remove('warn', 'danger');
     if (progress <= 0.16) {
@@ -248,7 +254,6 @@
         updateTimerRing(progress);
         els.timerText.textContent = state.timeLeft;
 
-        // Sounds
         if (state.timeLeft <= 0) {
           sounds.buzzer();
           endTurn();
@@ -370,61 +375,88 @@
   }
 
   // ============================================
-  // SCREEN LOGIC
+  // SCREEN SETUP FUNCTIONS (UI updates only)
   // ============================================
 
-  // Welcome
-  function initWelcome() {
-    els.btnStart.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('mode');
-    });
-    els.btnRules.addEventListener('click', () => {
-      sounds.modalOpen();
-      els.rulesModal.setAttribute('open', '');
-    });
-    // Close rules when clicking outside summary
-    els.rulesModal.addEventListener('click', (e) => {
-      if (e.target === els.rulesModal) {
-        sounds.modalClose();
-        els.rulesModal.removeAttribute('open');
-      }
-    });
+  function setupWelcome() {
+    // No dynamic updates needed
   }
 
-  // Mode Selection
-  function initMode() {
-    let selectedMode = null;
-    els.modeCards.forEach(card => {
-      card.addEventListener('click', () => {
-        sounds.click();
-        els.modeCards.forEach(c => c.classList.remove('selected'));
-        card.classList.add('selected');
-        selectedMode = card.dataset.mode;
-        els.btnModeNext.disabled = false;
-      });
-      // Keyboard support
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          card.click();
-        }
-      });
-    });
-    els.btnModeNext.addEventListener('click', () => {
-      if (!selectedMode) return;
-      sounds.pop();
-      state.mode = selectedMode;
-      initSettingsParticipants();
-      showScreen('settings');
-    });
-    els.btnBackWelcome.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('welcome');
-    });
+  function setupMode() {
+    els.modeCards.forEach(c => c.classList.remove('selected'));
+    els.btnModeNext.disabled = true;
   }
 
-  // Settings
+  function setupSettings() {
+    initSettingsParticipants();
+    els.roundsValue.textContent = state.rounds;
+    els.durationValue.textContent = formatTime(state.turnDuration);
+  }
+
+  function setupRaffle() {
+    els.raffleList.innerHTML = '';
+    state.participants.forEach(p => {
+      const item = document.createElement('div');
+      item.className = 'raffle-participant';
+      item.textContent = p.name;
+      els.raffleList.appendChild(item);
+    });
+    els.raffleResult.classList.add('hidden');
+    els.btnRaffleContinue.classList.add('hidden');
+    els.btnBackSettings.classList.add('hidden');
+  }
+
+  function setupReady() {
+    const current = state.participants[state.currentTurnIndex];
+    els.readyRoundBadge.textContent = `סבב ${state.currentRound} מתוך ${state.rounds}`;
+    els.readyCurrentPlayer.textContent = current.name;
+  }
+
+  function setupPlay() {
+    const current = state.participants[state.currentTurnIndex];
+    els.playCurrentPlayer.textContent = current.name;
+    els.playTurnScore.textContent = '+0';
+    els.playRoundBadge.textContent = `סבב ${state.currentRound}/${state.rounds}`;
+
+    state.currentCard = getNextCard();
+    renderCard(state.currentCard);
+
+    state.turnScore = 0;
+    startTimer(state.turnDuration);
+  }
+
+  function setupSummary() {
+    const current = state.participants[state.currentTurnIndex];
+    const isLastTurnOfRound = state.currentTurnIndex === state.participants.length - 1;
+    const isLastRound = state.currentRound === state.rounds && isLastTurnOfRound;
+
+    if (isLastRound) {
+      els.summaryHeader.textContent = 'המשחק הסתיים!';
+      els.summaryTurnPoints.innerHTML = `<p class="turn-points">${current.name} קיבל${state.turnScore > 0 ? '+' : ''}${state.turnScore} נקודות בתור הזה</p>`;
+      renderLeaderboard(true);
+      els.btnNextTurn.classList.add('hidden');
+      els.btnNewGame.classList.remove('hidden');
+      els.btnBackReady.classList.add('hidden');
+      els.victoryCelebration.classList.remove('hidden');
+      const winner = [...state.participants].sort((a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0))[0];
+      els.winnerName.textContent = `${winner.name} המנצח!`;
+      launchConfetti();
+      sounds.fanfare();
+    } else {
+      els.summaryHeader.textContent = 'נגמר הזמן!';
+      els.summaryTurnPoints.innerHTML = `<p class="turn-points">${current.name} קיבל${state.turnScore > 0 ? '+' : ''}${state.turnScore} נקודות בתור הזה</p>`;
+      renderLeaderboard(false);
+      els.btnNextTurn.classList.remove('hidden');
+      els.btnNewGame.classList.add('hidden');
+      els.btnBackReady.classList.remove('hidden');
+      els.victoryCelebration.classList.add('hidden');
+      els.btnNextTurn.textContent = isLastTurnOfRound ? 'העבר לסבב הבא' : `העבר ל${state.mode === 'teams' ? 'קבוצה' : 'שחקן'} הבא`;
+    }
+  }
+
+  // ============================================
+  // HELPER FUNCTIONS
+  // ============================================
   function initSettingsParticipants() {
     const defaults = state.mode === 'teams'
       ? ['קבוצה 1', 'קבוצה 2']
@@ -448,7 +480,6 @@
       els.participantsList.appendChild(row);
     });
 
-    // Event listeners
     els.participantsList.querySelectorAll('input').forEach(input => {
       input.addEventListener('input', (e) => {
         const p = state.participants.find(p => p.id === e.target.dataset.id);
@@ -470,131 +501,37 @@
     els.btnAddParticipant.textContent = `+ הוסף ${state.mode === 'teams' ? 'קבוצה' : 'שחקן'}`;
   }
 
-  function initSettings() {
-    els.btnAddParticipant.addEventListener('click', () => {
-      sounds.pop();
-      state.participants.push({ id: generateId(), name: '' });
-      renderParticipantsList();
-      updateAddButtonText();
-    });
+  function renderCard(card) {
+    els.cardWord.textContent = card.word;
+    els.cardForbidden.innerHTML = card.forbidden.map(w => `<li>${w}</li>`).join('');
+  }
 
-    // Round stepper
-    els.btnRoundsMinus.addEventListener('click', () => {
-      if (state.rounds > 1) { state.rounds--; sounds.click(); updateSteppers(); }
-    });
-    els.btnRoundsPlus.addEventListener('click', () => {
-      if (state.rounds < 10) { state.rounds++; sounds.click(); updateSteppers(); }
-    });
-
-    // Duration stepper
-    els.btnDurationMinus.addEventListener('click', () => {
-      if (state.turnDuration > 15) { state.turnDuration -= 15; sounds.click(); updateSteppers(); }
-    });
-    els.btnDurationPlus.addEventListener('click', () => {
-      if (state.turnDuration < 180) { state.turnDuration += 15; sounds.click(); updateSteppers(); }
-    });
-
-    function updateSteppers() {
-      els.roundsValue.textContent = state.rounds;
-      els.durationValue.textContent = formatTime(state.turnDuration);
-    }
-
-    els.btnStartGame.addEventListener('click', () => {
-      // Validate names
-      const emptyNames = state.participants.some(p => !p.name.trim());
-      if (emptyNames) {
-        sounds.taboo();
-        alert('נא למלא שמות לכל המשתתפים');
-        return;
-      }
-      sounds.pop();
-      initGame();
-      showScreen('raffle');
-      initRaffle();
-      runRaffle();
-    });
-
-    els.btnBackMode.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('mode');
+  function renderLeaderboard(isFinal) {
+    const sorted = [...state.participants].sort((a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0));
+    els.summaryLeaderboard.innerHTML = '';
+    sorted.forEach((p, i) => {
+      const item = document.createElement('div');
+      item.className = 'leaderboard-item';
+      let rankClass = 'rank-other';
+      let rankText = `${i + 1}.`;
+      if (i === 0) { rankClass = 'rank-1'; rankText = '1'; }
+      else if (i === 1) { rankClass = 'rank-2'; rankText = '2'; }
+      else if (i === 2) { rankClass = 'rank-3'; rankText = '3'; }
+      item.innerHTML = `
+        <span class="rank-badge ${rankClass}">${rankText}</span>
+        <span class="player-name">${p.name}</span>
+        <span class="player-score">${state.scores[p.id] || 0} נק׳</span>
+      `;
+      els.summaryLeaderboard.appendChild(item);
     });
   }
 
-  // Game Initialization
   function initGame() {
     state.currentRound = 1;
     state.currentTurnIndex = 0;
     state.scores = {};
     state.participants.forEach(p => state.scores[p.id] = 0);
     state.usedCardIndices.clear();
-  }
-
-  // Raffle
-  function initRaffle() {
-    els.raffleList.innerHTML = '';
-    state.participants.forEach(p => {
-      const item = document.createElement('div');
-      item.className = 'raffle-participant';
-      item.textContent = p.name;
-      els.raffleList.appendChild(item);
-    });
-    els.raffleResult.classList.add('hidden');
-    els.btnRaffleContinue.classList.add('hidden');
-    els.btnBackSettings.classList.add('hidden');
-
-    els.btnRaffleContinue.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('ready');
-      initReadyScreen();
-    });
-    els.btnBackSettings.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('settings');
-    });
-  }
-
-  // Ready Screen
-  function initReadyScreen() {
-    const current = state.participants[state.currentTurnIndex];
-    els.readyRoundBadge.textContent = `סבב ${state.currentRound} מתוך ${state.rounds}`;
-    els.readyCurrentPlayer.textContent = current.name;
-
-    els.btnRevealCard.onclick = () => {
-      sounds.pop();
-      showScreen('play');
-      initPlayScreen();
-    };
-    els.btnBackRaffle.addEventListener('click', () => {
-      sounds.pop();
-      showScreen('raffle');
-    });
-  }
-
-  // Play Screen
-  function initPlayScreen() {
-    const current = state.participants[state.currentTurnIndex];
-    els.playCurrentPlayer.textContent = current.name;
-    els.playTurnScore.textContent = '+0';
-    els.playRoundBadge.textContent = `סבב ${state.currentRound}/${state.rounds}`;
-
-    // Load card
-    state.currentCard = getNextCard();
-    renderCard(state.currentCard);
-
-    // Reset turn score
-    state.turnScore = 0;
-
-    // Start timer
-    startTimer(state.turnDuration);
-
-    // Button handlers
-    els.btnSuccess.onclick = () => handleCardAction('success');
-    els.btnTaboo.onclick = () => handleCardAction('taboo');
-  }
-
-  function renderCard(card) {
-    els.cardWord.textContent = card.word;
-    els.cardForbidden.innerHTML = card.forbidden.map(w => `<li>${w}</li>`).join('');
   }
 
   function handleCardAction(action) {
@@ -625,70 +562,7 @@
     const current = state.participants[state.currentTurnIndex];
     state.scores[current.id] = (state.scores[current.id] || 0) + state.turnScore;
     showScreen('summary');
-    initSummaryScreen();
-  }
-
-  // Summary Screen
-  function initSummaryScreen() {
-    const current = state.participants[state.currentTurnIndex];
-    const isLastTurnOfRound = state.currentTurnIndex === state.participants.length - 1;
-    const isLastRound = state.currentRound === state.rounds && isLastTurnOfRound;
-
-    if (isLastRound) {
-      els.summaryHeader.textContent = 'המשחק הסתיים!';
-      els.summaryTurnPoints.innerHTML = `<p class="turn-points">${current.name} קיבל${state.turnScore > 0 ? '+' : ''}${state.turnScore} נקודות בתור הזה</p>`;
-      renderLeaderboard(true);
-      els.btnNextTurn.classList.add('hidden');
-      els.btnNewGame.classList.remove('hidden');
-      els.btnBackReady.classList.add('hidden');
-      els.victoryCelebration.classList.remove('hidden');
-      const winner = [...state.participants].sort((a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0))[0];
-      els.winnerName.textContent = `${winner.name} המנצח!`;
-      launchConfetti();
-      sounds.fanfare();
-    } else {
-      els.summaryHeader.textContent = 'נגמר הזמן!';
-      els.summaryTurnPoints.innerHTML = `<p class="turn-points">${current.name} קיבל${state.turnScore > 0 ? '+' : ''}${state.turnScore} נקודות בתור הזה</p>`;
-      renderLeaderboard(false);
-      els.btnNextTurn.classList.remove('hidden');
-      els.btnNewGame.classList.add('hidden');
-      els.btnBackReady.classList.remove('hidden');
-      els.victoryCelebration.classList.add('hidden');
-      els.btnNextTurn.textContent = isLastTurnOfRound ? 'העבר לסבב הבא' : `העבר ל${state.mode === 'teams' ? 'קבוצה' : 'שחקן'} הבא`;
-    }
-
-    els.btnNextTurn.onclick = () => {
-      sounds.pop();
-      advanceTurn();
-    };
-    els.btnNewGame.onclick = () => {
-      sounds.pop();
-      resetGame();
-    };
-    els.btnBackReady.onclick = () => {
-      sounds.pop();
-      showScreen('ready');
-    };
-  }
-
-  function renderLeaderboard(isFinal) {
-    const sorted = [...state.participants].sort((a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0));
-    els.summaryLeaderboard.innerHTML = '';
-    sorted.forEach((p, i) => {
-      const item = document.createElement('div');
-      item.className = 'leaderboard-item';
-      let rankClass = 'rank-other';
-      let rankText = `${i + 1}.`;
-      if (i === 0) { rankClass = 'rank-1'; rankText = '1'; }
-      else if (i === 1) { rankClass = 'rank-2'; rankText = '2'; }
-      else if (i === 2) { rankClass = 'rank-3'; rankText = '3'; }
-      item.innerHTML = `
-        <span class="rank-badge ${rankClass}">${rankText}</span>
-        <span class="player-name">${p.name}</span>
-        <span class="player-score">${state.scores[p.id] || 0} נק׳</span>
-      `;
-      els.summaryLeaderboard.appendChild(item);
-    });
+    setupSummary();
   }
 
   function advanceTurn() {
@@ -702,22 +576,168 @@
     }
 
     showScreen('ready');
-    initReadyScreen();
+    setupReady();
   }
 
   function resetGame() {
     stopTimer();
     state.usedCardIndices.clear();
     showScreen('welcome');
+    setupWelcome();
   }
 
-  // Mute Toggle
-  function initMute() {
+  // ============================================
+  // EVENT BINDING (once at startup)
+  // ============================================
+  function bindEvents() {
+    // Welcome
+    els.btnStart.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('mode');
+      setupMode();
+    });
+    els.btnRules.addEventListener('click', () => {
+      sounds.modalOpen();
+      els.rulesModal.setAttribute('open', '');
+    });
+    els.rulesModal.addEventListener('click', (e) => {
+      if (e.target === els.rulesModal) {
+        sounds.modalClose();
+        els.rulesModal.removeAttribute('open');
+      }
+    });
+
+    // Mode
+    els.modeCards.forEach(card => {
+      card.addEventListener('click', () => {
+        sounds.pop();
+        els.modeCards.forEach(c => c.classList.remove('selected'));
+        card.classList.add('selected');
+        state.mode = card.dataset.mode;
+        setupSettings();
+        showScreen('settings');
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          card.click();
+        }
+      });
+    });
+    els.btnModeNext.addEventListener('click', () => {
+      const selectedCard = document.querySelector('.mode-card.selected');
+      if (!selectedCard) return;
+      sounds.pop();
+      state.mode = selectedCard.dataset.mode;
+      setupSettings();
+      showScreen('settings');
+    });
+    els.btnBackWelcome.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('welcome');
+      setupWelcome();
+    });
+
+    // Settings
+    els.btnAddParticipant.addEventListener('click', () => {
+      sounds.pop();
+      state.participants.push({ id: generateId(), name: '' });
+      renderParticipantsList();
+      updateAddButtonText();
+    });
+
+    els.btnRoundsMinus.addEventListener('click', () => {
+      if (state.rounds > 1) { state.rounds--; sounds.click(); els.roundsValue.textContent = state.rounds; }
+    });
+    els.btnRoundsPlus.addEventListener('click', () => {
+      if (state.rounds < 10) { state.rounds++; sounds.click(); els.roundsValue.textContent = state.rounds; }
+    });
+    els.btnDurationMinus.addEventListener('click', () => {
+      if (state.turnDuration > 15) { state.turnDuration -= 15; sounds.click(); els.durationValue.textContent = formatTime(state.turnDuration); }
+    });
+    els.btnDurationPlus.addEventListener('click', () => {
+      if (state.turnDuration < 180) { state.turnDuration += 15; sounds.click(); els.durationValue.textContent = formatTime(state.turnDuration); }
+    });
+
+    els.btnStartGame.addEventListener('click', () => {
+      const emptyNames = state.participants.some(p => !p.name.trim());
+      if (emptyNames) {
+        sounds.taboo();
+        alert('נא למלא שמות לכל המשתתפים');
+        return;
+      }
+      sounds.pop();
+      initGame();
+      showScreen('raffle');
+      setupRaffle();
+      runRaffle();
+    });
+
+    els.btnBackMode.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('mode');
+      setupMode();
+    });
+
+    // Raffle
+    els.btnRaffleContinue.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('ready');
+      setupReady();
+    });
+    els.btnBackSettings.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('settings');
+      setupSettings();
+    });
+
+    // Ready
+    els.btnRevealCard.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('play');
+      setupPlay();
+    });
+    els.btnBackRaffle.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('raffle');
+      setupRaffle();
+    });
+
+    // Play
+    els.btnSuccess.addEventListener('click', () => handleCardAction('success'));
+    els.btnTaboo.addEventListener('click', () => handleCardAction('taboo'));
+
+    // Summary
+    els.btnNextTurn.addEventListener('click', () => {
+      sounds.pop();
+      advanceTurn();
+    });
+    els.btnNewGame.addEventListener('click', () => {
+      sounds.pop();
+      resetGame();
+    });
+    els.btnBackReady.addEventListener('click', () => {
+      sounds.pop();
+      showScreen('ready');
+      setupReady();
+    });
+
+    // Mute
     els.btnMute.addEventListener('click', () => {
       state.muted = !state.muted;
       els.btnMute.classList.toggle('muted', state.muted);
       sounds.click();
     });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'm') {
+        els.btnMute.click();
+      }
+    });
+
+    // Prevent zoom on double tap for buttons
+    document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
   }
 
   // ============================================
@@ -731,7 +751,6 @@
       console.log(`Loaded ${state.cards.length} cards`);
     } catch (e) {
       console.error('Failed to load cards:', e);
-      // Fallback minimal cards
       state.cards = [
         { word: "פלאפל", forbidden: ["כדור", "פיתה", "טחינה", "רחוב"] },
         { word: "תל אביב", forbidden: ["עיר", "חוף", "מרכז", "לילה"] },
@@ -746,25 +765,13 @@
   async function init() {
     cacheElements();
     await loadCards();
-    initWelcome();
-    initMode();
-    initSettings();
-    initMute();
+    bindEvents();
+    setupWelcome();
 
-    // Keyboard shortcuts
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'm') {
-        els.btnMute.click();
-      }
-    });
-
-    // Prevent zoom on double tap for buttons
-    document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {});
+    }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  init();
 })();

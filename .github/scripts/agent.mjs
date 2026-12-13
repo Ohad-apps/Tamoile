@@ -59,18 +59,20 @@ ${contextStr || '(Empty repository - creating from scratch)'}
 
 CRITICAL OUTPUT & ARCHITECTURE RULES:
 1. HYBRID ARCHITECTURE (Root Directory Only - NO subfolders):
-   - Core required files: "index.html", "style.css", "app.js", and "data.json".
-   - Optional modular extensions (ONLY when complexity justifies it, e.g. sound engine, extra datasets, or vector graphics): You may create additional root-level files matching [a-zA-Z0-9_-]+.(js|json|svg) such as "audio.js", "levels.json", or "logo.svg". Any extra .js file MUST be loaded properly in "index.html".
-2. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags.
-3. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css, any optional helper .js files, and app.js (with defer).
-4. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards). Use the imported Hebrew font ("Rubik", sans-serif) and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
-5. "app.js": All game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a built-in fallback card array in case fetch('data.json') fails locally).
-6. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements.
-7. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
-8. HEBREW PUNCTUATION & STRING SAFETY (CRITICAL): Write natural, properly punctuated Hebrew (e.g., צ'יפס, ג'ינס, צה"ל, בע"מ).
-   - In ".json" files: ALWAYS wrap keys and string values in double quotes ("), and strictly escape any internal double quotes (e.g., "צה\\"ל", "בע\\"מ").
-   - In ".js" files: Prefer backticks (\`...\`) for strings containing Hebrew text, or escape internal quotes properly. Never leave unescaped matching quotes inside a string literal.
-9. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
+   - Core required files: "data.json", "index.html", "style.css", and "app.js".
+   - OUTPUT ORDER IS CRITICAL: Always output "data.json" FIRST, then "index.html", then "style.css", then "app.js" so large datasets are never truncated!
+   - Optional modular extensions (ONLY when complexity justifies it): Root-level files matching [a-zA-Z0-9_-]+.(js|json|svg) such as "audio.js" or "logo.svg". Any extra .js file MUST be loaded in "index.html".
+2. KEEP CODE CONCISE: Write clean, modular, non-bloated CSS and JS (avoid redundant comments or repetitive CSS rules) so all 4 files fit comfortably within a single response.
+3. Output each file clearly labeled with its filename followed by a fenced code block, OR wrapped in <file path="filename">...</file> tags.
+4. "data.json": Valid JSON array of rich Hebrew game cards/items matching the issue requirements (compact formatting without excessive whitespace if there are 50+ items).
+5. "index.html": Semantic HTML5 structure (dir="rtl" lang="he"), importing Google Fonts ("Rubik" and "Heebo"), and linking style.css, any optional helper .js files, and app.js (with defer).
+6. "style.css": Modern dark mobile-first responsive UI (100dvh, large touch targets, smooth transitions, high-contrast cards). Use "Rubik", sans-serif and CSS logical properties (margin-inline, padding-inline, inset-inline) for native RTL alignment.
+7. "app.js": Game logic, Web Audio API sound effects (unlocked on first tap), state management, and UI handlers (plus a small built-in fallback card array in case fetch('data.json') fails).
+8. Every single <button> and clickable element across ALL screens MUST have a valid, defined function or event listener — zero dead buttons.
+9. HEBREW PUNCTUATION & STRING SAFETY (CRITICAL): Write natural Hebrew (e.g., צ'יפס, ג'ינס, צה"ל, בע"מ).
+   - In ".json" files: ALWAYS wrap keys and string values in double quotes ("), and escape internal double quotes (e.g., "צה\\"ל").
+   - In ".js" files: Prefer backticks (\`...\`) for strings containing Hebrew text, or escape internal quotes properly.
+10. Never use blocking browser dialogs like alert(), confirm(), or prompt().`;
 
 let liveModels = [];
 try {
@@ -177,7 +179,7 @@ async function generateFiles(promptText) {
           model,
           messages: [{ role: "user", content: promptText }],
           temperature: 0.2,
-          max_tokens: 16384,
+          max_tokens: 32768,
           stream: true
         })
       });
@@ -441,17 +443,6 @@ for (let attempt = 1; attempt <= 3; attempt++) {
     validExtracted[normalizedPath] = content;
   }
 
-  if (isNewProject) {
-    const missingInitial = [...CORE_FILES].filter(f => !validExtracted[f]);
-    if (missingInitial.length > 0 && Object.keys(validExtracted).length === 0) {
-      console.error(`❌ Attempt ${attempt} omitted all required core files for new project`);
-      if (attempt < 3) {
-        currentPrompt = `Your previous output did not include valid files.\nYou MUST output the 4 core files (index.html, style.css, app.js, data.json) completely.\n\nOriginal task:\n${basePrompt}`;
-        continue;
-      }
-    }
-  }
-
   for (const [fileName, content] of Object.entries(validExtracted)) {
     const targetPath = path.resolve(ROOT_DIR, fileName);
     fs.writeFileSync(targetPath, content, 'utf8');
@@ -466,10 +457,15 @@ for (let attempt = 1; attempt <= 3; attempt++) {
   } catch (err) {
     console.error(`❌ Attempt ${attempt} failed verification: ${err.message}`);
     if (attempt < 3) {
-      const latestFiles = Object.entries(getRepoFiles())
-        .map(([f, c]) => `### ${f}\n\`\`\`\n${c}\n\`\`\``)
-        .join('\n\n');
-      currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output the updated files with their filenames and fenced code blocks.`;
+      const missingCore = [...CORE_FILES].filter(f => !fs.existsSync(f));
+      if (missingCore.length > 0) {
+        currentPrompt = `Your previous response ran out of tokens and omitted these required files: ${missingCore.join(', ')}.\n\nOriginal request:\nTitle: ${title}\n${body}\n\nIMPORTANT: Output ONLY the missing file(s) [${missingCore.join(', ')}] right now, completely and concisely, with filenames and fenced code blocks. Do NOT rewrite existing files.`;
+      } else {
+        const latestFiles = Object.entries(getRepoFiles())
+          .map(([f, c]) => `### ${f}\n\`\`\`\n${c}\n\`\`\``)
+          .join('\n\n');
+        currentPrompt = `Your previous output failed automated E2E browser testing with this exact error:\n${err.message}\n\nCurrent files:\n${latestFiles}\n\nFix this bug completely across all files (and complete any truncated file) and output ONLY the updated files with their filenames and fenced code blocks.`;
+      }
     }
   }
 }

@@ -149,6 +149,7 @@ jobs:
             const cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
             const files = {};
 
+            // Strategy 1: <file path="...">...</file>
             const xmlRegex = /<file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/file>/gi;
             let match;
             while ((match = xmlRegex.exec(cleaned)) !== null) {
@@ -158,7 +159,8 @@ jobs:
             }
             if (Object.keys(files).length > 0) return files;
 
-            const namedBlockRegex = /(?:###+\s*|---+\s*FILE:\s*|\*\*|`)?([a-zA-Z0-9_./-]+\.(?:html|css|js|mjs|json))(?:\*\*|`|:|\s*---*)?\s*```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
+            // Strategy 2: Any header/line containing the filename followed by a fenced code block
+            const namedBlockRegex = /(?:^|\n)[^\n`]*?\b([a-zA-Z0-9_.-]+\.(?:html|css|js|mjs|json))\b[^\n`]*\n+```[a-zA-Z]*\s*\n([\s\S]*?)```/gi;
             while ((match = namedBlockRegex.exec(cleaned)) !== null) {
               const fp = match[1].trim();
               const content = match[2].trim();
@@ -166,6 +168,7 @@ jobs:
             }
             if (Object.keys(files).length > 0) return files;
 
+            // Strategy 3: Generic fenced code blocks by language
             const langMap = { html: 'index.html', css: 'style.css', js: 'app.js', javascript: 'app.js', json: 'data.json' };
             const genericBlockRegex = /```(html|css|javascript|js|json)\s*\n([\s\S]*?)```/gi;
             while ((match = genericBlockRegex.exec(cleaned)) !== null) {
@@ -183,7 +186,6 @@ jobs:
             for (const model of candidateModels) {
               console.log(`\n🚀 Trying model (Live Stream): ${model}...`);
               const controller = new AbortController();
-              // Idle timeout: resets every time a token arrives! Only aborts if stalled for 45s.
               let idleTimer = setTimeout(() => controller.abort(new Error("Stalled for 45s")), 45000);
               const resetIdleTimer = () => {
                 clearTimeout(idleTimer);
